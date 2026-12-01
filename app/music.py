@@ -333,9 +333,20 @@ def _artist_row(deezer_id: int) -> dict | None:
     return db.one("SELECT * FROM music_artists WHERE deezer_id=?", (deezer_id,))
 
 
+def only_songs(folder: str | None) -> bool:
+    """True when every track in the folder was downloaded as a single song: the album itself isn't in the library."""
+    if not folder:
+        return False
+    n = db.one("SELECT COUNT(DISTINCT music_track_id) c FROM downloads WHERE music_track_id IS NOT NULL "
+               "AND status='imported' AND dest_dir=?", (folder,))["c"]
+    return bool(n) and n >= count_audio(folder)
+
+
 def _save_album(a: dict, artist_row: dict, wanted: bool = False) -> dict:
     row = db.one("SELECT * FROM music_albums WHERE deezer_id=?", (a["deezer_id"],))
     folder = find_album(artist_row["name"], a["title"])
+    if only_songs(folder):
+        folder = None
     if row:
         upd = {"title": a["title"], "release_date": a.get("release_date"), "record_type": a.get("record_type"),
                "cover": a.get("cover") or row["cover"], "explicit": int(bool(a.get("explicit")))}
@@ -443,7 +454,7 @@ async def refresh_artist(artist_id: int) -> list[str]:
             _save_album(a, art)
     for r in db.q("SELECT * FROM music_albums WHERE artist_id=? AND folder IS NULL", (artist_id,)):
         f = find_album(art["name"], r["title"])
-        if f:
+        if f and not only_songs(f):
             db.update("music_albums", r["id"], {"folder": f})
     db.update("music_artists", artist_id, {"last_refresh": db.one("SELECT datetime('now') t")["t"]})
     if new_titles:
@@ -504,7 +515,7 @@ def _state(row: dict | None, active: dict[int, dict], artist: str, title: str) -
             return {"state": "unavailable", "album_id": row["id"], "message": row["message"]}
         return {"state": "", "album_id": row["id"]}
     f = find_album(artist, title)
-    return {"state": "have", "folder": f} if f else {"state": ""}
+    return {"state": "have", "folder": f} if f and not only_songs(f) else {"state": ""}
 
 
 def annotate(albums: list[dict]) -> list[dict]:
@@ -598,7 +609,13 @@ async def process() -> None:
     for d in db.q("SELECT id, music_album_id FROM downloads WHERE music_album_id IS NOT NULL AND status IN ('queued','downloading')"):
         db.ex("UPDATE downloads SET status='failed', message='Interrupted (Omniarr restarted)' WHERE id=?", (d["id"],))
         db.ex("UPDATE music_albums SET last_try=NULL WHERE id=?", (d["music_album_id"],))
+    db.ex("UPDATE downloads SET status='queued', progress=0 WHERE music_track_id IS NOT NULL AND status='downloading'")
     if not (db.setting("deezer_arl") or "").strip() or deemix.available():
+        return
+    song = db.one("SELECT * FROM downloads WHERE music_track_id IS NOT NULL AND status='queued' ORDER BY id LIMIT 1")
+    if song:  # songs asked for by hand go before the album backlog
+        db.ex("UPDATE downloads SET status='downloading', progress=0, updated=datetime('now') WHERE id=?", (song["id"],))
+        _task = asyncio.create_task(_run_song(song["id"], song["music_track_id"], db.setting("music_quality") or "flac"))
         return
     a = next_album()
     if not a:
@@ -622,10 +639,51 @@ async def _run(dl_id: int, a: dict, quality: str) -> None:
     existing = await asyncio.to_thread(artist_dir, a["artist"])
     dest = existing or os.path.join(root(), letter(a["artist"]))
     before = await asyncio.to_thread(find_album, a["artist"], a["title"], True)
+    held = None
+    if before and before.startswith(root()) and only_songs(before):
+        # songs downloaded one by one: set them aside so the album comes down whole (deemix may name the folder or
+        # the files a little differently); they go back if the album doesn't
+        held = os.path.join(deemix.config_dir(), "songs", f"hold-{dl_id}")
+        await asyncio.to_thread(shutil.rmtree, held, True)
+        os.makedirs(os.path.dirname(held), exist_ok=True)
+        await asyncio.to_thread(shutil.move, before, held)
+        forget_index()
+        held = (held, before)
+        before = None
     if before and before.startswith(root()):  # a try that was cut off left half-written files
         gone = await asyncio.to_thread(remove_cut_off, before)
         if gone:
             db.log(f"Music: {a['artist']} - {a['title']}: fetching {len(gone)} cut-off track(s) again")
+    try:
+        await _run_album(dl_id, a, quality, dest, existing, progress)
+    finally:
+        if held:
+            await asyncio.to_thread(_restore_songs, held[0], held[1], a, dl_id)
+
+
+def _restore_songs(held: str, orig: str, a: dict, dl_id: int) -> None:
+    """After an album download that started from single songs (set aside in `held`, taken from `orig`): drop them
+    if the album came down, else put back the ones the album folder doesn't have."""
+    done = (db.one("SELECT status FROM downloads WHERE id=?", (dl_id,)) or {}).get("status") == "imported"
+    if not done:
+        forget_index()
+        folder = find_album(a["artist"], a["title"], True)
+        if not folder or not folder.startswith(root()):
+            folder = orig
+        os.makedirs(folder, exist_ok=True)
+        have = songs_in(folder)
+        for f in os.listdir(held):
+            src = os.path.join(held, f)
+            if os.path.isfile(src) and (not f.lower().endswith(AUDIO) or _song_name(os.path.splitext(f)[0]) not in have) \
+                    and not os.path.exists(os.path.join(folder, f)):
+                shutil.move(src, os.path.join(folder, f))
+        if not count_audio(folder):
+            shutil.rmtree(folder, ignore_errors=True)
+        forget_index()
+    shutil.rmtree(held, ignore_errors=True)
+
+
+async def _run_album(dl_id: int, a: dict, quality: str, dest: str, existing: str | None, progress) -> None:
     try:
         errors = await deemix.download(f"https://www.deezer.com/album/{a['deezer_id']}", dest, quality, progress,
                                        key=str(dl_id), artist_folder=not existing)
@@ -677,6 +735,135 @@ async def _run(dl_id: int, a: dict, quality: str) -> None:
         db.update("music_albums", a["id"], {"message": str(e)})
         db.ex("UPDATE downloads SET status='failed', message=?, updated=datetime('now') WHERE id=?", (str(e), dl_id))
         db.log(f"Music: {a['artist']} - {a['title']} failed: {e}", "warn")
+
+
+# ------------------------------------------------------------ single songs --
+# A song goes into its album's folder (the one already in the library, else Letter/Artist/Album) as "NN- Title",
+# NN = its place on the album counted straight through (no disc numbers), like the rest of the library.
+
+def _safe(name: str) -> str:
+    """A file or folder name: characters a file name can't hold become a space (like deemix), spaces closed up."""
+    s = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", name or "")).strip().rstrip(".").strip()
+    return s or "Unknown"
+
+
+_SONG_NUM = re.compile(r"^\d{1,3}\s*[-.]\s*(.+)$")
+
+
+def _song_name(stem: str) -> str:
+    m = _SONG_NUM.match(stem)
+    return norm(m.group(1) if m else stem)
+
+
+def songs_in(folder: str | None) -> set[str]:
+    """The normalised titles of the audio files in an album folder ("07- Song Title.flac" → "songtitle")."""
+    out: set[str] = set()
+    if folder and os.path.isdir(folder):
+        for _d, _s, files in os.walk(folder):
+            out |= {_song_name(os.path.splitext(f)[0]) for f in files if f.lower().endswith(AUDIO)}
+    return out
+
+
+def has_song(folder: str | None, title: str) -> bool:
+    return bool(folder) and norm(title) in songs_in(folder)
+
+
+def song_states(track_ids: list[int]) -> dict[int, dict]:
+    """Songs waiting or downloading, by Deezer track id."""
+    if not track_ids:
+        return {}
+    return {d["music_track_id"]: d for d in db.q(
+        f"SELECT id, music_track_id, status, progress, message FROM downloads WHERE music_track_id IN "
+        f"({','.join('?' * len(track_ids))}) AND status IN ('queued','downloading')", tuple(track_ids))}
+
+
+async def add_song(track_id: int) -> dict:
+    """Queue one song (Deezer track id). Already in the library or already queued: nothing new happens."""
+    t = await deezer.track(track_id)
+    alb = await deezer.album(t["album_id"]) if t.get("album_id") else {}
+    artist = alb.get("artist") or t["artist"] or ""
+    folder = find_album(artist, alb.get("title") or t.get("album") or "")
+    if has_song(folder, t["title"]):
+        return {"state": "have", "title": t["title"], "folder": folder}
+    if song_states([track_id]):
+        return {"state": "queued", "title": t["title"]}
+    q = db.setting("music_quality") or "flac"
+    db.insert("downloads", {"kind": "music", "music_track_id": track_id, "release_title": f"{t['artist']} - {t['title']}",
+                            "indexer": "Deezer", "quality": deemix.LABEL.get(q, q), "status": "queued", "progress": 0})
+    return {"state": "queued", "title": t["title"]}
+
+
+def _song_target(artist: str, album: str) -> str:
+    """The album's folder in the music root: the one already there, else (artist folder or Letter/Artist)/Album."""
+    folder = find_album(artist, album, True)
+    if folder and folder.startswith(root()):
+        return folder
+    base_dir = artist_dir(artist) or os.path.join(root(), letter(artist), _safe(artist))
+    return os.path.join(base_dir, _safe(album))
+
+
+async def _run_song(dl_id: int, track_id: int, quality: str) -> None:
+    last = {"p": -10.0}
+
+    def progress(p: float):
+        if p - last["p"] >= 5 or p >= 100:
+            last["p"] = p
+            db.ex("UPDATE downloads SET progress=?, updated=datetime('now') WHERE id=? AND status='downloading'",
+                  (round(p, 1), dl_id))
+
+    def finish(status: str, msg: str, folder: str | None = None):
+        db.ex("UPDATE downloads SET status=?, message=?, dest_dir=?, progress=?, updated=datetime('now') WHERE id=?",
+              (status, msg, folder, 100 if status == "imported" else last["p"] if last["p"] > 0 else 0, dl_id))
+
+    stage = os.path.join(deemix.config_dir(), "songs", str(dl_id))
+    label = deemix.LABEL.get(quality, quality)
+    try:
+        t = await deezer.track(track_id)
+        alb = await deezer.album(t["album_id"]) if t.get("album_id") else {}
+        artist, album = alb.get("artist") or t["artist"] or "Unknown", alb.get("title") or t.get("album") or "Unknown"
+        ids = [x["id"] for x in alb.get("track_list") or []]
+        n = ids.index(track_id) + 1 if track_id in ids else 1  # straight through the album, discs ignored
+        await asyncio.to_thread(shutil.rmtree, stage, True)
+        errors = await deemix.download(f"https://www.deezer.com/track/{track_id}", stage, quality, progress,
+                                       key=str(dl_id), artist_folder=False, song=True)
+        if (db.one("SELECT status FROM downloads WHERE id=?", (dl_id,)) or {}).get("status") == "removed":
+            return  # cancelled
+        files = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower().endswith(AUDIO)]
+        files = [f for f in files if not (f.lower().endswith(".flac") and flac_cut_off(f))]
+        if not files:
+            if errors and all(deemix.unavailable(e) for e in errors):
+                finish("failed", f"Not in {label} on Deezer")
+            else:
+                finish("failed", (errors or ["no file came down"])[0])
+            db.log(f"Music: song {artist} - {t['title']} failed: {(errors or ['no file came down'])[0]}", "warn")
+            return
+        src = files[0]
+        folder = await asyncio.to_thread(_song_target, artist, album)
+        os.makedirs(folder, exist_ok=True)
+        if await asyncio.to_thread(has_song, folder, t["title"]):
+            finish("imported", f"Already in {folder}", folder)
+            return
+        target = os.path.join(folder, f"{n:02d}- {_safe(t['title'])}{os.path.splitext(src)[1].lower()}")
+        await asyncio.to_thread(shutil.move, src, target)
+        await asyncio.to_thread(_retag, target, n)
+        covers = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower() == "cover.jpg"]
+        if covers and not any(os.path.exists(os.path.join(folder, c)) for c in ("cover.jpg", "folder.jpg", "cover.png", "folder.png")):
+            await asyncio.to_thread(shutil.move, covers[0], os.path.join(folder, "cover.jpg"))
+        forget_index()
+        finish("imported", f"Track {n} of {album}", folder)
+        db.log(f"Music: downloaded the song {artist} - {t['title']} into {folder}")
+        from .services import mediaserver
+        mediaserver.scan_soon([folder])
+    except Exception as e:  # noqa: BLE001
+        finish("failed", str(e))
+        db.log(f"Music: song {track_id} failed: {e}", "warn")
+    finally:
+        await asyncio.to_thread(shutil.rmtree, stage, True)
+
+
+def retry_song(download_id: int) -> None:
+    db.ex("UPDATE downloads SET status='queued', progress=0, message=NULL WHERE id=? AND music_track_id IS NOT NULL",
+          (download_id,))
 
 
 async def retry(album_id: int) -> None:

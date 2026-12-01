@@ -378,3 +378,166 @@ def test_follow_and_download_all_skip_live(env, monkeypatch):
     _fake(monkeypatch, albums)
     st = asyncio.run(music.add_artist(10, "all"))
     assert {a["deezer_id"]: a for a in st["albums"]}[110]["state"] == ""
+
+
+# ------------------------------------------------------------- single songs --
+SONG_ALBUM = {"deezer_id": 201, "title": "Tired of Hanging Around", "record_type": "album", "release_date": "2006-04-17",
+              "explicit": False, "tracks": 3, "artist_id": 10, "artist": "The Zutons", "cover": None,
+              "track_list": [{"id": 901, "n": 1, "disc": 1, "title": "Valerie"}, {"id": 902, "n": 1, "disc": 2, "title": "Why Won't You Give Me Your Love?"},
+                             {"id": 903, "n": 2, "disc": 2, "title": "Hello Conscience"}]}
+
+
+def _fake_songs(monkeypatch, env, fail=None):
+    flac, _ = _roots(env)
+    db.save_settings({"deezer_arl": "secret-arl"})
+    monkeypatch.setattr(deemix, "available", lambda: None)
+
+    async def track(tid):
+        t = next(x for x in SONG_ALBUM["track_list"] if x["id"] == tid)
+        return {"deezer_id": tid, "title": t["title"], "artist": "The Zutons", "artist_id": 10, "album": SONG_ALBUM["title"],
+                "album_id": 201, "duration": 200, "cover": None, "explicit": False}
+
+    async def album(aid):
+        return json.loads(json.dumps(SONG_ALBUM))
+
+    async def artist(_id):
+        return dict(ART)
+    calls = []
+
+    async def fake_download(url, dest, quality, on_progress, key="", artist_folder=True, song=False):
+        calls.append((url, dest, song))
+        if fail:
+            return [fail]
+        os.makedirs(dest, exist_ok=True)
+        if song:  # deemix's own name, straight into the staging folder
+            open(os.path.join(dest, "01- Why Won't You Give Me Your Love .flac"), "wb").close()
+            open(os.path.join(dest, "cover.jpg"), "wb").close()
+        else:
+            d = os.path.join(dest, *(["The Zutons"] if artist_folder else []), "Tired of Hanging Around")
+            os.makedirs(d, exist_ok=True)
+            for i, t in enumerate(SONG_ALBUM["track_list"], 1):
+                open(os.path.join(d, f"0{i}- {t['title'].replace('?', ' ')}.flac"), "wb").close()
+        on_progress(100)
+        return []
+    monkeypatch.setattr(deezer, "track", track)
+    monkeypatch.setattr(deezer, "album", album)
+    monkeypatch.setattr(deezer, "artist", artist)
+    monkeypatch.setattr(deezer, "artist_albums", lambda _id: asyncio.sleep(0, [SONG_ALBUM]))
+    monkeypatch.setattr(deemix, "download", fake_download)
+    return flac, calls
+
+
+def _drain():
+    async def run():
+        await music.process()
+        if music._task:
+            await music._task
+    asyncio.run(run())
+
+
+def test_song_goes_into_its_album_folder_numbered_straight_through(env, monkeypatch):
+    flac, calls = _fake_songs(monkeypatch, env)
+    r = asyncio.run(music.add_song(902))
+    assert r["state"] == "queued"
+    assert asyncio.run(music.add_song(902))["state"] == "queued"  # asking twice doesn't queue it twice
+    assert db.one("SELECT COUNT(*) c FROM downloads WHERE music_track_id=902")["c"] == 1
+    _drain()
+    assert calls[0][0] == "https://www.deezer.com/track/902" and calls[0][2] is True
+    folder = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    assert sorted(os.listdir(folder)) == ["02- Why Won't You Give Me Your Love.flac", "cover.jpg"]  # disc 2 track 1 = 02
+    dl = db.one("SELECT * FROM downloads")
+    assert dl["status"] == "imported" and dl["dest_dir"] == str(folder) and dl["message"] == "Track 2 of Tired of Hanging Around"
+    assert not os.path.exists(os.path.join(deemix.config_dir(), "songs", str(dl["id"])))  # staging folder gone
+    assert asyncio.run(music.add_song(902))["state"] == "have"
+    # one song isn't the album: it still shows as not in the library and can be downloaded whole
+    assert music.annotate([{"deezer_id": 201, "title": SONG_ALBUM["title"], "artist": "The Zutons"}])[0]["state"] == ""
+    st = asyncio.run(music.add_album(201))
+    assert st["state"] == "wanted"
+
+
+def test_whole_album_after_a_song_replaces_it(env, monkeypatch):
+    flac, calls = _fake_songs(monkeypatch, env)
+    asyncio.run(music.add_song(902))
+    _drain()
+    asyncio.run(music.add_album(201))
+    _drain()
+    folder = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    assert sorted(os.listdir(folder)) == ["01- Valerie.flac", "02- Why Won't You Give Me Your Love.flac", "03- Hello Conscience.flac"]
+    assert db.one("SELECT folder FROM music_albums WHERE deezer_id=201")["folder"] == str(folder)
+    assert not [d for d in os.listdir(os.path.join(deemix.config_dir(), "songs")) if d.startswith("hold-")]
+
+
+def test_failed_album_puts_the_songs_back(env, monkeypatch):
+    flac, calls = _fake_songs(monkeypatch, env)
+    asyncio.run(music.add_song(902))
+    _drain()
+    monkeypatch.setattr(deemix, "download", lambda *a, **k: asyncio.sleep(0, ["The Zutons - x :: ECONNRESET"]))
+    asyncio.run(music.add_album(201))
+    _drain()
+    folder = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    assert sorted(os.listdir(folder)) == ["02- Why Won't You Give Me Your Love.flac", "cover.jpg"]
+
+
+def test_song_not_in_flac(env, monkeypatch):
+    _fake_songs(monkeypatch, env, fail="The Zutons - Valerie :: Track not found at desired bitrate.")
+    asyncio.run(music.add_song(901))
+    _drain()
+    dl = db.one("SELECT * FROM downloads")
+    assert dl["status"] == "failed" and dl["message"] == "Not in FLAC on Deezer"
+    music.retry_song(dl["id"])
+    assert db.one("SELECT status FROM downloads")["status"] == "queued"
+
+
+def test_song_already_in_existing_album_folder(env, monkeypatch):
+    flac, _ = _fake_songs(monkeypatch, env)
+    have = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    have.mkdir(parents=True)
+    (have / "01- Valerie.flac").write_bytes(b"x")
+    music.forget_index()
+    assert asyncio.run(music.add_song(901))["state"] == "have"
+    asyncio.run(music.add_song(903))
+    _drain()
+    assert sorted(os.listdir(have)) == ["01- Valerie.flac", "03- Hello Conscience.flac", "cover.jpg"]
+    assert music.songs_in(str(have)) == {music.norm("Valerie"), music.norm("Hello Conscience")}
+
+
+def test_song_rows_arent_nzbget_downloads(env, monkeypatch):
+    from app import importer, search
+    from app.services import nzbget
+    db.insert("downloads", {"kind": "music", "music_track_id": 5, "release_title": "x", "status": "queued", "size": 10 ** 12})
+    asked = []
+
+    async def call(method, *params):
+        asked.append(method)
+        return []
+    monkeypatch.setattr(nzbget, "call", call)
+    asyncio.run(importer.process_downloads())
+    assert "listgroups" not in asked and search._queued_bytes() == 0
+
+
+def test_song_api(client, env, monkeypatch):
+    flac, _ = _fake_songs(monkeypatch, env)
+
+    async def search_tracks(term, limit=25):
+        return [{"deezer_id": 901, "title": "Valerie", "artist": "The Zutons", "artist_id": 10, "album": SONG_ALBUM["title"],
+                 "album_id": 201, "duration": 200, "cover": None, "explicit": False}]
+    monkeypatch.setattr(deezer, "search_artists", lambda term, limit=12: asyncio.sleep(0, []))
+    monkeypatch.setattr(deezer, "search_albums", lambda term, limit=24: asyncio.sleep(0, []))
+    monkeypatch.setattr(deezer, "search_tracks", search_tracks)
+    monkeypatch.setattr(music, "process", lambda: asyncio.sleep(0))  # don't start deemix from the request
+    assert client.get("/api/music/search", params={"term": "valerie"}).json()["songs"][0]["state"] == ""
+    r = client.post("/api/music/songs", json={"deezer_id": 901})
+    assert r.status_code == 200 and r.json()["state"] == "queued"
+    assert client.get("/api/music/search", params={"term": "valerie"}).json()["songs"][0]["state"] == "queued"
+    tl = client.get("/api/music/album/201").json()["track_list"]
+    assert [t["state"] for t in tl] == ["queued", "", ""] and tl[0]["id"] == 901
+    q = client.get("/api/queue").json()
+    assert q[0]["music_track_id"] == 901 and q[0]["status"] == "queued"
+    assert client.delete(f"/api/queue/{q[0]['id']}").status_code == 200
+    assert db.one("SELECT status FROM downloads")["status"] == "removed"
+    have = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    have.mkdir(parents=True)
+    (have / "01- Valerie.flac").write_bytes(b"x")
+    music.forget_index()
+    tl = client.get("/api/music/album/201").json()["track_list"]
+    assert [t["state"] for t in tl] == ["have", "", ""]

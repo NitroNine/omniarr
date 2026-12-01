@@ -93,9 +93,25 @@ async def album(deezer_id: int) -> dict:
     row["label"] = a.get("label")
     row["duration"] = a.get("duration")
     # the album endpoint's track list has no positions: they come in album order
-    row["track_list"] = [{"n": t.get("track_position") or i, "disc": t.get("disk_number") or 1, "title": t.get("title"),
-                          "duration": t.get("duration")} for i, t in enumerate((a.get("tracks") or {}).get("data", []), 1)]
+    row["track_list"] = [{"id": t.get("id"), "n": t.get("track_position") or i, "disc": t.get("disk_number") or 1,
+                          "title": t.get("title"), "duration": t.get("duration")}
+                         for i, t in enumerate((a.get("tracks") or {}).get("data", []), 1)]
     return row
+
+
+def _track(t: dict) -> dict:
+    alb, art = t.get("album") or {}, t.get("artist") or {}
+    return {"deezer_id": t["id"], "title": t.get("title"), "duration": t.get("duration"), "artist": art.get("name"),
+            "artist_id": art.get("id"), "album": alb.get("title"), "album_id": alb.get("id"),
+            "cover": alb.get("cover_medium") or alb.get("cover"), "explicit": bool(t.get("explicit_lyrics"))}
+
+
+async def search_tracks(term: str, limit: int = 25) -> list[dict]:
+    return [_track(t) for t in (await _get("/search/track", q=term, limit=limit)).get("data", [])]
+
+
+async def track(deezer_id: int) -> dict:
+    return _track(await _get(f"/track/{deezer_id}"))
 
 
 async def editors_picks(limit: int = 30) -> list[dict]:
