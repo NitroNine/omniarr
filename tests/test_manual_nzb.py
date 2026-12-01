@@ -101,3 +101,63 @@ def test_api(env, sent):
     r = c.post("/api/nzb", json={"name": "Ronin.1998.nzb", "data": base64.b64encode(b"<nzb/>").decode(), "kind": "movie"})
     assert r.status_code == 400 and "Pick it" in r.json()["detail"]
     assert c.get("/api/nzb/guess", params={"kind": "movie", "name": "Heat.1995.2160p.WEB.nzb"}).json()["item_id"]
+
+
+GAME = NZB.replace(b"Heat.1995.1080p.BluRay.x264-AMIABLE", b"Some.Game.v1.2-GRP")
+
+
+def test_other_upload_downloads_and_leaves_files(env, sent, monkeypatch, tmp_path):
+    """Other: any .nzb, no title needed; when NZBGet is done the files stay put (no import, no cleanup)."""
+    from app import importer
+    r = asyncio.run(manual_nzb.add("game.nzb", GAME, "other"))
+    assert r["title"] == "Some.Game.v1.2-GRP" and sent[0]["cat"] == "other" and sent[0]["nzb"] == GAME
+    dl = db.one("SELECT * FROM downloads")
+    assert dl["kind"] == "other" and dl["status"] == "queued" and dl["movie_id"] is None and dl["size"] == 10 ** 9
+
+    done = tmp_path / "completed" / "other" / "Some.Game.v1.2-GRP"
+    done.mkdir(parents=True)
+    (done / "setup.exe").write_bytes(b"x")
+
+    async def call(method, *params):
+        if method == "listgroups":
+            return []
+        if method == "history":
+            return [{"NZBID": dl["nzbget_id"], "Status": "SUCCESS/UNPACK", "DestDir": str(done), "FinalDir": "",
+                     "NZBFilename": "game.nzb"}]
+        return None
+    monkeypatch.setattr(nzbget, "call", call)
+    asyncio.run(importer.process_downloads())
+    dl = db.one("SELECT * FROM downloads")
+    assert dl["status"] == "completed" and dl["dest_dir"] == str(done) and str(done) in dl["message"]
+    assert (done / "setup.exe").exists()
+    with pytest.raises(ValueError):
+        asyncio.run(importer.retry_import(dl["id"]))
+
+
+def test_other_failure_isnt_blocklisted_or_searched(env, sent, monkeypatch):
+    from app import importer, search
+    asyncio.run(manual_nzb.add("game.nzb", GAME, "other"))
+    dl = db.one("SELECT * FROM downloads")
+
+    async def call(method, *params):
+        if method == "history":
+            return [{"NZBID": dl["nzbget_id"], "Status": "FAILURE/HEALTH", "DestDir": ""}]
+        return [] if method == "listgroups" else {"FreeDiskSpaceMB": 10 ** 6}
+
+    async def no_search(*a, **k):
+        raise AssertionError("searched")
+    monkeypatch.setattr(nzbget, "call", call)
+    monkeypatch.setattr(search, "search_movie", no_search)
+    monkeypatch.setattr(search, "search_series", no_search)
+    asyncio.run(importer.process_downloads())
+    dl = db.one("SELECT * FROM downloads")
+    assert dl["status"] == "failed" and "FAILURE/HEALTH" in dl["message"]
+    assert not db.q("SELECT * FROM blocklist")
+    asyncio.run(importer.fail_download(dl, "Removed by user"))  # Activity → Remove + blocklist
+    assert not db.q("SELECT * FROM blocklist")
+
+
+def test_other_category_in_builtin_config(env):
+    from app.services import downloader
+    names = [v for k, v in downloader.options().items() if k.endswith(".Name") and k.startswith("Category")]
+    assert "other" in names and "movies" in names

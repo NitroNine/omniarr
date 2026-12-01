@@ -162,6 +162,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "nzbget_category_tv": "tv",
     "nzbget_category_christmas": "christmas",  # movies marked Christmas download into their own category
     "nzbget_category_audiobooks": "audiobooks",
+    "nzbget_category_other": "other",  # .nzb files uploaded as Other: downloaded and left in completed/<this>
     # Audiobooks (audiobooks.py): Audible store for the catalog, and the folder books go into as
     # <author>/<series>/Book NN - <title> or <author>/<title>. Empty = the first of /data/media/audiobooks,
     # /data/audiobooks, /data/Audiobooks … that exists.
