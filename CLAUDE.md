@@ -76,6 +76,10 @@ moved to local; this file carries the context over.
   Letter/Artist/Album) as `NN- Title` (NN = place on the album straight through), track tag set, album cover from Deezer if the folder has none (deemix saves no art for a lone track).
   A folder holding only single-song downloads isn't the album (`only_songs`): it stays downloadable, and an album
   download sets those songs aside (`hold-<id>`) and puts them back only if the album fails.
+  **Theremin Web front end** (2026-12-01, Brendan): Omniarr stays the only music downloader; Theremin Web's server
+  calls `/api/music/*` with header `X-Omniarr-Key` = setting `theremin_key` (secret, made on first need by
+  `auth.theremin_key`, shown with Copy / New key in Settings → Music via `/api/settings/theremin-key`, cookie-only).
+  The key acts as the first admin and only on `/api/music` paths. Keep the music route shapes stable: Theremin uses them.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
 - **Library import** of existing folders (`app/scanner.py`), **collections/universes**
   (TMDB collections and keywords, `app/collections_.py`), **Streaming tab** (TMDB watch providers),
@@ -91,7 +95,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 188 tests
+.venv/bin/pytest -q                       # 192 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

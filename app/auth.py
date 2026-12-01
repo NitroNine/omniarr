@@ -198,3 +198,31 @@ _USER_RX = [(m, re.compile(p + "$")) for m, p in USER_ROUTES]
 
 def user_may(method: str, path: str) -> bool:
     return any(m == method and rx.match(path) for m, rx in _USER_RX)
+
+
+# ---- Theremin Web key (2026-12-01, Brendan): Theremin Web's server calls /api/music/* with header X-Omniarr-Key
+# instead of a login cookie, acting as the first admin. The key works for the music routes only.
+THEREMIN_HEADER = "X-Omniarr-Key"
+
+
+def theremin_key(new: bool = False) -> str:
+    """The key, made on first need (or a new one: the old one stops working)."""
+    key = db.setting("theremin_key") or ""
+    if new or not key:
+        import secrets
+        key = secrets.token_urlsafe(32)
+        db.save_settings({"theremin_key": key})
+    return key
+
+
+def music_route(path: str) -> bool:
+    return path == "/api/music" or path.startswith("/api/music/")
+
+
+def user_for_theremin_key(given: str | None, path: str) -> dict | None:
+    import hmac
+    key = db.setting("theremin_key") or ""
+    if not given or not key or not music_route(path) or not hmac.compare_digest(given.encode(), key.encode()):
+        return None
+    row = db.one("SELECT id FROM users WHERE role='admin' AND enabled=1 ORDER BY id LIMIT 1")
+    return get_user(row["id"]) if row else None

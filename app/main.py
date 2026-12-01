@@ -129,6 +129,10 @@ async def require_login(request: Request, call_next):
     if path.startswith("/api/") and not path.startswith("/api/auth/") or path in ("/api/auth/me", "/api/auth/logout",
                                                                                    "/api/auth/password"):
         user = auth.user_for_token(request.cookies.get(auth.SESSION_COOKIE))
+        if not user and request.headers.get(auth.THEREMIN_HEADER):  # Theremin Web's server: music routes only
+            user = auth.user_for_theremin_key(request.headers.get(auth.THEREMIN_HEADER), path)
+            if not user:
+                return JSONResponse({"detail": "Wrong Omniarr key, or not a music route"}, status_code=401)
         if not user:
             return JSONResponse({"detail": "Please log in", "login": True}, status_code=401)
         if user["role"] != "admin" and not auth.user_may(request.method, path):
@@ -326,7 +330,24 @@ def requests_cancel(rid: int, request: Request):
 
 
 # -------------------------------------------------------------- settings --
-SECRET_KEYS = {"tmdb_api_key", "nzbget_password", "media_server_api_key", "deezer_arl"}
+SECRET_KEYS = {"tmdb_api_key", "nzbget_password", "media_server_api_key", "deezer_arl", "theremin_key"}
+
+
+@app.get("/api/settings/theremin-key")
+def get_theremin_key(request: Request):
+    """Settings → Music: the key Theremin Web uses (admin login only; the key itself can't read it)."""
+    if not _is_admin(request) or not request.cookies.get(auth.SESSION_COOKIE):
+        raise PermissionError("Only an admin can do that")
+    return {"key": auth.theremin_key()}
+
+
+@app.post("/api/settings/theremin-key")
+def new_theremin_key(request: Request):
+    if not _is_admin(request) or not request.cookies.get(auth.SESSION_COOKIE):
+        raise PermissionError("Only an admin can do that")
+    key = auth.theremin_key(new=True)
+    db.log("Music: made a new Theremin Web key (the old one no longer works)")
+    return {"key": key}
 
 
 @app.get("/api/settings")
@@ -341,7 +362,8 @@ def get_settings():
 
 @app.put("/api/settings")
 async def put_settings(values: dict):
-    values = {k: v for k, v in values.items() if not (k in SECRET_KEYS and v == "********") and not k.startswith("_")}
+    values = {k: v for k, v in values.items() if not (k in SECRET_KEYS and v == "********") and not k.startswith("_")
+              and k != "theremin_key"}  # only made by POST /api/settings/theremin-key
     old_xmas = db.setting("christmas_folder") or ""
     if "christmas_folder" in values:
         v = (values["christmas_folder"] or "").strip()
