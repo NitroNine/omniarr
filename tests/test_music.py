@@ -455,6 +455,29 @@ def test_song_goes_into_its_album_folder_numbered_straight_through(env, monkeypa
     assert st["state"] == "wanted"
 
 
+def test_lone_song_gets_the_album_cover(env, monkeypatch):
+    flac, _ = _fake_songs(monkeypatch, env)
+    orig = deemix.download
+
+    async def no_art(url, dest, *a, **k):  # like the real deemix: a lone track comes with no cover.jpg
+        errs = await orig(url, dest, *a, **k)
+        if os.path.exists(os.path.join(dest, "cover.jpg")):
+            os.remove(os.path.join(dest, "cover.jpg"))
+        return errs
+    monkeypatch.setattr(deemix, "download", no_art)
+    monkeypatch.setitem(SONG_ALBUM, "cover_big", "https://cdn/cover.jpg")
+    got = []
+
+    async def save(url, path):
+        got.append(url)
+        open(path, "wb").close()
+    monkeypatch.setattr(music, "_save_cover", save)
+    asyncio.run(music.add_song(901))
+    _drain()
+    assert got == ["https://cdn/cover.jpg"]
+    assert "cover.jpg" in os.listdir(flac / "Z" / "The Zutons" / "Tired of Hanging Around")
+
+
 def test_whole_album_after_a_song_replaces_it(env, monkeypatch):
     flac, calls = _fake_songs(monkeypatch, env)
     asyncio.run(music.add_song(902))

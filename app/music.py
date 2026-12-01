@@ -847,8 +847,11 @@ async def _run_song(dl_id: int, track_id: int, quality: str) -> None:
         await asyncio.to_thread(shutil.move, src, target)
         await asyncio.to_thread(_retag, target, n)
         covers = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower() == "cover.jpg"]
-        if covers and not any(os.path.exists(os.path.join(folder, c)) for c in ("cover.jpg", "folder.jpg", "cover.png", "folder.png")):
-            await asyncio.to_thread(shutil.move, covers[0], os.path.join(folder, "cover.jpg"))
+        if not any(os.path.exists(os.path.join(folder, c)) for c in ("cover.jpg", "folder.jpg", "cover.png", "folder.png")):
+            if covers:
+                await asyncio.to_thread(shutil.move, covers[0], os.path.join(folder, "cover.jpg"))
+            elif alb.get("cover_big"):  # deemix saves no art for a lone track: take the album cover from Deezer
+                await _save_cover(alb["cover_big"], os.path.join(folder, "cover.jpg"))
         forget_index()
         finish("imported", f"Track {n} of {album}", folder)
         db.log(f"Music: downloaded the song {artist} - {t['title']} into {folder}")
@@ -859,6 +862,18 @@ async def _run_song(dl_id: int, track_id: int, quality: str) -> None:
         db.log(f"Music: song {track_id} failed: {e}", "warn")
     finally:
         await asyncio.to_thread(shutil.rmtree, stage, True)
+
+
+async def _save_cover(url: str, path: str) -> None:
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as c:
+            r = await c.get(url)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) > 1000:
+            with open(path, "wb") as f:
+                f.write(r.content)
+    except Exception:  # noqa: BLE001
+        pass  # no cover is fine
 
 
 def retry_song(download_id: int) -> None:
