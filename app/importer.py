@@ -278,7 +278,7 @@ async def process_downloads() -> None:
     except Exception as e:  # noqa: BLE001
         db.log(f"Checking torrents failed: {e}", "warn")
     active = db.q("SELECT * FROM downloads WHERE status IN ('queued','downloading','importing') AND torrent_hash IS NULL "
-                "AND music_album_id IS NULL")
+                "AND music_album_id IS NULL AND music_track_id IS NULL")
     if not active:
         return
     try:

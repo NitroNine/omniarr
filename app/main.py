@@ -1447,7 +1447,8 @@ def music_library():
 @app.get("/api/music/search")
 async def music_search(term: str):
     try:
-        artists, albums = await asyncio.gather(deezer.search_artists(term), deezer.search_albums(term))
+        artists, albums, songs = await asyncio.gather(deezer.search_artists(term), deezer.search_albums(term),
+                                                      deezer.search_tracks(term))
     except Exception as e:  # noqa: BLE001
         _music_err(e)
     tracked = {r["deezer_id"]: r for r in db.q("SELECT deezer_id, id, monitored FROM music_artists")}
@@ -1455,7 +1456,12 @@ async def music_search(term: str):
         t = tracked.get(a["deezer_id"])
         a["tracked"] = bool(t)
         a["monitored"] = bool(t and t["monitored"])
-    return {"artists": artists, "albums": music.annotate(albums)}
+    busy = music.song_states([s["deezer_id"] for s in songs])
+    for s in songs:
+        d = busy.get(s["deezer_id"])
+        s["state"] = d["status"] if d else ""
+        s["progress"] = d["progress"] if d else 0
+    return {"artists": artists, "albums": music.annotate(albums), "songs": songs}
 
 
 @app.get("/api/music/discover")
@@ -1486,7 +1492,16 @@ async def music_album(deezer_id: int):
         a = await deezer.album(deezer_id)
     except Exception as e:  # noqa: BLE001
         _music_err(e)
-    return music.annotate([a])[0]
+    a = music.annotate([a])[0]
+    # each song: in the album folder already, or waiting / downloading on its own
+    folder = a.get("folder") or music.find_album(a.get("artist") or "", a["title"])
+    have = await asyncio.to_thread(music.songs_in, folder)
+    busy = music.song_states([t["id"] for t in a["track_list"] if t.get("id")])
+    for t in a["track_list"]:
+        d = busy.get(t.get("id"))
+        t["state"] = d["status"] if d else "have" if music.norm(t["title"] or "") in have else ""
+        t["progress"] = d["progress"] if d else 0
+    return a
 
 
 class ArtistIn(BaseModel):
@@ -1533,6 +1548,21 @@ async def music_add_album(body: AlbumIn):
         _music_err(e)
     asyncio.create_task(_job("music", music.process))
     return row
+
+
+class SongIn(BaseModel):
+    deezer_id: int
+
+
+@app.post("/api/music/songs")
+async def music_add_song(body: SongIn):
+    try:
+        r = await music.add_song(body.deezer_id)
+    except Exception as e:  # noqa: BLE001
+        _music_err(e)
+    if r["state"] == "queued":
+        asyncio.create_task(_job("music", music.process))
+    return r
 
 
 @app.put("/api/music/albums/{album_id}")
@@ -1656,6 +1686,10 @@ async def retry_import(did: int):
     if dl and dl.get("music_album_id"):  # music: download the album again (deemix keeps the tracks it has)
         await music.retry(dl["music_album_id"])
         return {"ok": True}
+    if dl and dl.get("music_track_id"):  # a single song: queue it again
+        music.retry_song(did)
+        asyncio.create_task(_job("music", music.process))
+        return {"ok": True}
     await importer.retry_import(did)
     return {"ok": True}
 
@@ -1671,6 +1705,9 @@ async def remove_download(did: int, blocklist: bool = False):
     if dl.get("music_album_id"):  # music: stop deemix and don't want the album any more
         music.cancel(did)
         db.update("music_albums", dl["music_album_id"], {"wanted": 0})
+        return {"ok": True}
+    if dl.get("music_track_id"):  # a single song: stop deemix / take it out of the line
+        music.cancel(did)
         return {"ok": True}
     if dl["status"] in ("queued", "downloading"):
         try:

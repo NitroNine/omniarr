@@ -961,9 +961,9 @@ async function renderActivity(sub = "queue") {
   if (sub === "queue" || sub === "history") {
     const rows = (await api("/queue")).filter((d) => (sub === "queue") === ["queued", "downloading", "importing", "import_failed"].includes(d.status));
     el.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Release</th><th>Quality</th><th>Score</th><th>Status</th><th></th></tr>
-      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || (d.kind === "other" ? "Manual download" : ""))}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}</div>${d.message ? `<div class="${d.status === "completed" ? "small muted" : "rej"}">${esc(d.message)}</div>` : ""}</td>
+      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || (d.music_track_id ? "Song" : d.kind === "other" ? "Manual download" : ""))}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}</div>${d.message ? `<div class="${d.status === "completed" ? "small muted" : "rej"}">${esc(d.message)}</div>` : ""}</td>
       <td>${esc(d.quality)}</td><td>${d.score ?? ""}</td><td>${statusChip(d)}${d.status === "downloading" ? `<div class="progress"><div style="width:${d.progress}%"></div></div>` : ""}</td>
-      <td>${d.status === "import_failed" ? `<button class="small" onclick="retryImport(${d.id})">Retry import</button> ` : ""}${d.music_album_id && d.status === "failed" ? `<button class="small" onclick="retryImport(${d.id})">Try again</button> ` : ""}${sub === "queue" ? (d.torrent_hash ? `<a href="#/activity/torrents"><button class="small">Torrent…</button></a>` : `<button class="small danger" onclick="rmDl(${d.id})">Remove</button>`) : ""}</td></tr>`).join("")}</table></div>` : '<p class="muted">Empty.</p>';
+      <td>${d.status === "import_failed" ? `<button class="small" onclick="retryImport(${d.id})">Retry import</button> ` : ""}${(d.music_album_id || d.music_track_id) && d.status === "failed" ? `<button class="small" onclick="retryImport(${d.id})">Try again</button> ` : ""}${sub === "queue" ? (d.torrent_hash ? `<a href="#/activity/torrents"><button class="small">Torrent…</button></a>` : `<button class="small danger" onclick="rmDl(${d.id})">Remove</button>`) : ""}</td></tr>`).join("")}</table></div>` : '<p class="muted">Empty.</p>';
     if (sub === "queue") setTimeout(() => { if (location.hash.startsWith("#/activity/queue") || location.hash === "#/activity") renderActivity("queue"); }, 10000);
   } else if (sub === "events") {
     const rows = await api("/events");
@@ -1186,7 +1186,7 @@ function muArtistCard(a) {
 async function renderMusic(sub, id) {
   if (sub === "artist" && id) return renderMusicArtist(+id);
   view.innerHTML = `<div class="toolbar"><h2 class="grow">Music</h2>
-    <input id="muterm" class="grow" placeholder="Artist or album" value="${esc(MU.term)}"><button class="primary" id="mugo">Search Deezer</button></div>
+    <input id="muterm" class="grow" placeholder="Artist, album or song" value="${esc(MU.term)}"><button class="primary" id="mugo">Search Deezer</button></div>
     <div id="mustat"></div><div id="mures"></div><div id="mulib"></div><div id="mudisc"></div>`;
   const go = () => guard(async () => {
     MU.term = $("#muterm").value.trim();
@@ -1224,7 +1224,11 @@ function drawMuResults() {
   el.innerHTML = `<div class="toolbar"><h3 class="grow">Results for “${esc(MU.term)}”</h3><button class="small" onclick="MU.term='';MU.results=null;$('#muterm').value='';drawMuResults()">Clear</button></div>
     ${r.artists.length ? `<h4>Artists</h4><div class="grid books">${r.artists.map(muArtistCard).join("")}</div>` : ""}
     ${r.albums.length ? `<h4>Albums</h4><div class="grid books">${r.albums.map((a, i) => muAlbumCard(a, `MU.results.albums[${i}]`)).join("")}</div>` : ""}
-    ${!r.artists.length && !r.albums.length ? '<p class="muted">Nothing found on Deezer.</p>' : ""}`;
+    ${(r.songs || []).length ? `<h4>Songs</h4><div class="table-wrap"><table>${r.songs.map((s) => `<tr>
+      <td style="width:44px">${s.cover ? `<img src="${esc(s.cover)}" alt="" style="width:36px;height:36px;border-radius:4px;display:block">` : ""}</td>
+      <td>${esc(s.title)}${s.explicit ? ' <span class="chip">E</span>' : ""}<div class="small muted"><a href="#/music/artist/${s.artist_id}">${esc(s.artist || "")}</a> · <a href="javascript:void(0)" onclick="muAlbum({deezer_id: ${s.album_id}, title: ${esc(JSON.stringify(s.album || ""))}})">${esc(s.album || "")}</a></div></td>
+      <td class="small muted">${muSecs(s.duration)}</td><td class="nowrap">${muSongCell(s.state, s.progress, s.deezer_id)}</td></tr>`).join("")}</table></div>` : ""}
+    ${!r.artists.length && !r.albums.length && !(r.songs || []).length ? '<p class="muted">Nothing found on Deezer.</p>' : ""}`;
 }
 async function renderMusicArtist(deezerId) {
   const d = await api("/music/artist/" + deezerId);
@@ -1250,24 +1254,42 @@ async function renderMusicArtist(deezerId) {
   }
   if (d.albums.some((x) => x.state === "downloading" || (x.state === "wanted" && !x.upcoming))) setTimeout(() => { if (location.hash === `#/music/artist/${deezerId}` && $("#modal").classList.contains("hidden")) renderMusicArtist(deezerId); }, 10000);
 }
+function muSecs(s) { return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""; }
+// one song: in the library, waiting/downloading, or a button to download just this song
+function muSongCell(state, progress, id) {
+  if (state === "have") return '<span class="chip ok">In library</span>';
+  if (state === "downloading") return `<span class="chip warn">Downloading ${Math.round(progress || 0)}%</span>`;
+  if (state === "queued") return '<span class="chip warn">Waiting</span>';
+  return id ? `<button class="small" title="Download just this song" onclick="muSong(${id}, this)">Download song</button>` : "";
+}
+async function muSong(id, btn) {
+  btn.disabled = true;
+  await guard(async () => {
+    const r = await api("/music/songs", { method: "POST", body: { deezer_id: id } });
+    btn.outerHTML = muSongCell(r.state === "have" ? "have" : "queued", 0, id);
+    toast(r.state === "have" ? `${r.title} is already in your music folder` : `${r.title}: downloading`);
+  });
+  btn.disabled = false;
+}
 async function muAlbum(a) {
   window._mualb = a;
   modal(`<div class="toolbar"><h2 class="grow">${esc(a.title)}</h2><button onclick="closeModal()">Close</button></div><p class="muted">Loading…</p>`);
   const d = await guard(() => api("/music/album/" + a.deezer_id));
   if (!d) return;
   Object.assign(a, { state: d.state, progress: d.progress, album_id: d.album_id, folder: d.folder, message: d.message });
-  const secs = (s) => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+  const secs = muSecs;
   const multi = new Set(d.track_list.map((t) => t.disc)).size > 1;
+  const got = d.track_list.filter((t) => t.state === "have").length;
   const btn = d.state === "have" ? `<span class="chip ok">In library</span><div class="small muted">${esc(d.folder || "")}${d.message ? ` · ${esc(d.message)}` : ""}</div>`
     : d.state === "downloading" ? muChip(d)
     : d.state === "wanted" ? `${muChip(d)} <button onclick="muWant(${d.album_id}, false)">Don't download</button>`
-    : `${d.state === "unavailable" ? `${muChip(d)} ` : ""}<button class="primary" onclick="muGet(${d.deezer_id}, this)">${d.state === "unavailable" ? "Try again" : "Download"}</button>`;
+    : `${d.state === "unavailable" ? `${muChip(d)} ` : ""}${got ? `<span class="chip">${got} of ${d.track_list.length} songs in library</span> ` : ""}<button class="primary" onclick="muGet(${d.deezer_id}, this)">${d.state === "unavailable" ? "Try again" : got ? "Download the rest" : "Download album"}</button>`;
   modal(`<div class="toolbar"><h2 class="grow">${esc(d.title)}</h2><button onclick="closeModal()">Close</button></div>
     <div class="abbook">${d.cover_big || d.cover ? `<img src="${esc(d.cover_big || d.cover)}" alt="">` : ""}<div>
       <p><a href="#/music/artist/${d.artist_id}" onclick="closeModal()">${esc(d.artist || "")}</a></p>
       <p class="small muted">${esc([MU_TYPES[d.record_type] ? MU_TYPES[d.record_type].replace(/s$/, "") : d.record_type, d.release_date, d.label, d.genres.join(", "), `${d.tracks} tracks`, d.explicit ? "Explicit" : ""].filter(Boolean).join(" · "))}</p>
       <div class="add-ctrls">${btn}</div></div></div>
-    <div class="table-wrap"><table>${d.track_list.map((t) => `<tr><td class="small muted">${multi ? t.disc + "-" : ""}${t.n}</td><td>${esc(t.title)}</td><td class="small muted">${secs(t.duration)}</td></tr>`).join("")}</table></div>`);
+    <div class="table-wrap"><table>${d.track_list.map((t) => `<tr><td class="small muted">${multi ? t.disc + "-" : ""}${t.n}</td><td>${esc(t.title)}</td><td class="small muted">${secs(t.duration)}</td><td class="nowrap">${d.state === "have" && t.state !== "downloading" && t.state !== "queued" ? (t.state === "have" ? '<span class="small muted">✓</span>' : muSongCell("", 0, t.id)) : d.state === "downloading" || d.state === "wanted" ? "" : muSongCell(t.state, t.progress, t.id)}</td></tr>`).join("")}</table></div>`);
 }
 async function muGet(deezerId, btn) {
   btn.disabled = true;

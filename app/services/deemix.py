@@ -44,8 +44,8 @@ def available() -> str | None:
     return None
 
 
-def settings_for(quality: str, artist_folder: bool = True) -> dict:
-    return {
+def settings_for(quality: str, artist_folder: bool = True, song: bool = False) -> dict:
+    s = {
         "tracknameTemplate": "%artist% - %title%",
         "albumTracknameTemplate": "%tracknumber%- %title%",
         "createArtistFolder": artist_folder, "artistNameTemplate": "%artist%",
@@ -64,9 +64,13 @@ def settings_for(quality: str, artist_folder: bool = True) -> dict:
         "createM3U8File": False, "syncedLyrics": False, "logErrors": True, "logSearched": False,
         "executeCommand": "",
     }
+    if song:  # one track into an empty staging folder; music.py names it and moves it into the album folder
+        s.update({"createArtistFolder": False, "createAlbumFolder": False, "createSingleFolder": False,
+                  "createCDFolder": False, "tracknameTemplate": "%tracknumber%- %title%", "saveArtworkArtist": False})
+    return s
 
 
-def _write_config(quality: str, artist_folder: bool = True) -> None:
+def _write_config(quality: str, artist_folder: bool = True, song: bool = False) -> None:
     d = config_dir()
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, "config.json")
@@ -77,7 +81,7 @@ def _write_config(quality: str, artist_folder: bool = True) -> None:
                 cur = json.load(f)
         except (OSError, ValueError):
             cur = {}
-    cur.update(settings_for(quality, artist_folder))
+    cur.update(settings_for(quality, artist_folder, song))
     # no disc numbers: a single-disc album needs none, and Omniarr numbers a multi-disc album straight through
     # (its CD folders are only used to know which disc a track is on, then merged by music.flatten_discs)
     cur["tags"] = {**(cur.get("tags") or {}), "discNumber": False, "discTotal": False}
@@ -114,7 +118,7 @@ _procs: dict[str, asyncio.subprocess.Process] = {}
 
 
 async def download(url: str, dest: str, quality: str = "flac", on_progress: Callable[[float], None] | None = None,
-                   key: str = "", artist_folder: bool = True) -> list[str]:
+                   key: str = "", artist_folder: bool = True, song: bool = False) -> list[str]:
     """Download one Deezer album/track URL into dest (dest/Artist/Album, or dest/Album when artist_folder is False).
     Returns the error lines (empty = every track came down)."""
     why = available()
@@ -123,7 +127,7 @@ async def download(url: str, dest: str, quality: str = "flac", on_progress: Call
     if not (db.setting("deezer_arl") or "").strip():
         raise DeemixError("No Deezer ARL set (Settings → Music)")
     os.makedirs(dest, exist_ok=True)
-    await asyncio.to_thread(_write_config, quality, artist_folder)
+    await asyncio.to_thread(_write_config, quality, artist_folder, song)
     # deemix keeps cover art in $TMPDIR/deemix-imgs; give it a folder of its own so a /tmp/deemix-imgs left by
     # another user (e.g. a run as root) can't make every track fail with "ENOENT ... unlink"
     tmp = os.path.join(config_dir(), "tmp")
