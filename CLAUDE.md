@@ -73,7 +73,7 @@ moved to local; this file carries the context over.
   (`POST /api/music/songs`, `music.add_song`): `downloads.music_track_id` rows (Deezer track id; importer and the
   space check skip them), queued before the album backlog in the same one-at-a-time job (`_run_song`): deemix
   `song=True` into /config/deemix/songs/<id>, then moved into the album's folder (existing one, else
-  Letter/Artist/Album) as `NN- Title` (NN = place on the album straight through), track tag set, cover if none.
+  Letter/Artist/Album) as `NN- Title` (NN = place on the album straight through), track tag set, album cover from Deezer if the folder has none (deemix saves no art for a lone track).
   A folder holding only single-song downloads isn't the album (`only_songs`): it stays downloadable, and an album
   download sets those songs aside (`hold-<id>`) and puts them back only if the album fails.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
@@ -91,7 +91,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 187 tests
+.venv/bin/pytest -q                       # 188 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
