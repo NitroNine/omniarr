@@ -429,7 +429,7 @@ function historyTable(rows) {
   ${rows.map((d) => `<tr><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)}</div>${d.message ? `<div class="rej">${esc(d.message)}</div>` : ""}</td><td>${esc(d.quality)}</td><td>${d.score ?? ""}</td><td>${statusChip(d)}</td><td class="small muted">${esc(d.added)}</td></tr>`).join("")}</table></div>`;
 }
 function statusChip(d) {
-  const cls = { imported: "ok", failed: "bad", import_failed: "bad", downloading: "warn", queued: "", importing: "warn" }[d.status] ?? "";
+  const cls = { imported: "ok", completed: "ok", failed: "bad", import_failed: "bad", downloading: "warn", queued: "", importing: "warn" }[d.status] ?? "";
   const pct = d.status === "downloading" ? ` ${Math.round(d.progress)}%` : "";
   return `<span class="chip ${cls}">${esc(d.status.replace("_", " "))}${pct}</span>`;
 }
@@ -961,7 +961,7 @@ async function renderActivity(sub = "queue") {
   if (sub === "queue" || sub === "history") {
     const rows = (await api("/queue")).filter((d) => (sub === "queue") === ["queued", "downloading", "importing", "import_failed"].includes(d.status));
     el.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Release</th><th>Quality</th><th>Score</th><th>Status</th><th></th></tr>
-      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || "")}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}</div>${d.message ? `<div class="rej">${esc(d.message)}</div>` : ""}</td>
+      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || (d.kind === "other" ? "Manual download" : ""))}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}</div>${d.message ? `<div class="${d.status === "completed" ? "small muted" : "rej"}">${esc(d.message)}</div>` : ""}</td>
       <td>${esc(d.quality)}</td><td>${d.score ?? ""}</td><td>${statusChip(d)}${d.status === "downloading" ? `<div class="progress"><div style="width:${d.progress}%"></div></div>` : ""}</td>
       <td>${d.status === "import_failed" ? `<button class="small" onclick="retryImport(${d.id})">Retry import</button> ` : ""}${d.music_album_id && d.status === "failed" ? `<button class="small" onclick="retryImport(${d.id})">Try again</button> ` : ""}${sub === "queue" ? (d.torrent_hash ? `<a href="#/activity/torrents"><button class="small">Torrent…</button></a>` : `<button class="small danger" onclick="rmDl(${d.id})">Remove</button>`) : ""}</td></tr>`).join("")}</table></div>` : '<p class="muted">Empty.</p>';
     if (sub === "queue") setTimeout(() => { if (location.hash.startsWith("#/activity/queue") || location.hash === "#/activity") renderActivity("queue"); }, 10000);
@@ -1338,17 +1338,20 @@ function dur(sec) {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-// ---- manual .nzb upload: pick Movie or TV, the title is detected from the file name (or chosen) ----
+// ---- manual .nzb upload: pick Movie or TV, the title is detected from the file name (or chosen);
+// Other = any .nzb, downloaded and left in the downloader's completed folder ----
 async function nzbUpload() {
   modal(`<h2>Upload NZB</h2><div class="form" id="nzbf">
     <label>NZB file(s)</label><input type="file" id="nzbfile" accept=".nzb,application/x-nzb" multiple>
-    <label>Type</label><select id="nzbkind"><option value="movie">Movie</option><option value="tv">TV</option></select>
-    <label>Title</label><select id="nzbitem"><option value="">Detect from file name</option></select>
+    <label>Type</label><select id="nzbkind"><option value="movie">Movie</option><option value="tv">TV</option><option value="other">Other (just download it)</option></select>
+    <label id="nzbiteml">Title</label><select id="nzbitem"><option value="">Detect from file name</option></select>
     <span></span><div id="nzbguess" class="small muted">Choose a file. Its name decides the title, version (1080p or 4K) and episodes; the title must already be in your library.</div>
     <span></span><div class="toolbar"><button class="primary" id="nzbgo">Download</button><button onclick="closeModal()">Cancel</button><span class="small muted" id="nzbprog"></span></div></div>`);
   const lists = {};
   const fill = async () => {
-    const kind = $("#nzbkind").value;
+    const kind = $("#nzbkind").value, other = kind === "other";
+    $("#nzbitem").style.display = $("#nzbiteml").style.display = other ? "none" : "";
+    if (other) { $("#nzbguess").textContent = "Downloaded and unpacked into the downloader's completed folder, and left there (not added to the library)."; return; }
     lists[kind] = lists[kind] || await api(kind === "movie" ? "/movies" : "/series");
     $("#nzbitem").innerHTML = '<option value="">Detect from file name</option>' + [...lists[kind]]
       .sort((a, b) => a.title.localeCompare(b.title) || a.tier.localeCompare(b.tier))
@@ -1357,7 +1360,7 @@ async function nzbUpload() {
   };
   const guess = async () => {
     const files = [...$("#nzbfile").files], kind = $("#nzbkind").value, el = $("#nzbguess");
-    if (!files.length || $("#nzbitem").value) return;
+    if (!files.length || $("#nzbitem").value || kind === "other") return;
     const rows = await Promise.all(files.map(async (f) => {
       const g = await api(`/nzb/guess?kind=${kind}&name=${encodeURIComponent(f.name)}`).catch(() => ({}));
       const it = g.item_id && (lists[kind] || []).find((r) => r.id === g.item_id);
@@ -1368,20 +1371,20 @@ async function nzbUpload() {
   $("#nzbkind").onchange = () => guard(fill);
   $("#nzbfile").onchange = () => {
     const f = $("#nzbfile").files[0];  // a name like "Show.S01E02…" means TV
-    if (f && /\bS\d{1,2}(E\d{1,3})?\b/i.test(f.name.replace(/[._]/g, " ")) && $("#nzbkind").value !== "tv") { $("#nzbkind").value = "tv"; guard(fill); } else guard(guess);
+    if (f && /\bS\d{1,2}(E\d{1,3})?\b/i.test(f.name.replace(/[._]/g, " ")) && $("#nzbkind").value === "movie") { $("#nzbkind").value = "tv"; guard(fill); } else guard(guess);
   };
   $("#nzbitem").onchange = () => { if (!$("#nzbitem").value) guard(guess); else $("#nzbguess").textContent = "All chosen files go to this title."; };
   $("#nzbgo").onclick = () => guard(async () => {
     const files = [...$("#nzbfile").files];
     if (!files.length) throw new Error("Choose an .nzb file first");
-    const kind = $("#nzbkind").value, item = $("#nzbitem").value, ok = [], bad = [];
+    const kind = $("#nzbkind").value, item = kind === "other" ? "" : $("#nzbitem").value, ok = [], bad = [];
     $("#nzbgo").disabled = true;
     for (const [i, f] of files.entries()) {
       $("#nzbprog").textContent = `Sending ${i + 1} of ${files.length}…`;
       const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); });
       try {
         const r = await api("/nzb", { method: "POST", body: { name: f.name, data, kind, item_id: item ? +item : null } });
-        ok.push(`${r.title} (${r.quality})`);
+        ok.push(r.quality ? `${r.title} (${r.quality})` : r.title);
       } catch (e) { bad.push(`${f.name}: ${e.message}`); }
     }
     $("#nzbgo").disabled = false; $("#nzbprog").textContent = "";

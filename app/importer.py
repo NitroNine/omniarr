@@ -305,6 +305,12 @@ async def process_downloads() -> None:
         st = h.get("Status", "")
         if st.startswith("SUCCESS"):
             src = map_path(h.get("FinalDir") or h.get("DestDir") or "")
+            if dl["kind"] == "other":  # manual download: the files stay where NZBGet put them
+                downloader.remove_nzb_copy(h.get("NZBFilename") or "")
+                db.ex("UPDATE downloads SET status='completed', progress=100, dest_dir=?, message=?, "
+                      "updated=datetime('now') WHERE id=?", (src, f"Saved in {src}", dl["id"]))
+                db.log(f"Manual download finished: {dl['release_title']} is in {src}")
+                continue
             db.ex("UPDATE downloads SET status='importing', progress=100, dest_dir=? WHERE id=?", (src, dl["id"]))
             try:
                 if dl["kind"] == "audiobook":
@@ -324,6 +330,11 @@ async def process_downloads() -> None:
                       (str(e), dl["id"]))
                 db.log(f"Import failed for {dl['release_title']}: {e}", "error")
         elif st.startswith(("FAILURE", "WARNING", "DELETED")):
+            if dl["kind"] == "other":  # nothing to blocklist or search again for
+                db.ex("UPDATE downloads SET status='failed', message=?, updated=datetime('now') WHERE id=?",
+                      (f"NZBGet: {st}", dl["id"]))
+                db.log(f"Manual download failed ({st}): {dl['release_title']}", "warn")
+                continue
             if free_mb is None:
                 free_mb = await _free_mb()
             if _out_of_space(st, free_mb):
@@ -389,6 +400,8 @@ def _failures_today(dl: dict) -> int:
 
 async def fail_download(dl: dict, reason: str, research: bool = True) -> None:
     db.ex("UPDATE downloads SET status='failed', message=?, updated=datetime('now') WHERE id=?", (reason, dl["id"]))
+    if dl["kind"] == "other":  # a manual download has no title to search for
+        return
     db.insert("blocklist", {"release_title": dl["release_title"], "guid": dl["guid"], "reason": reason})
     db.log(f"Download failed ({reason}): {dl['release_title']} — blocklisted", "warn")
     if not research:
@@ -412,7 +425,7 @@ async def fail_download(dl: dict, reason: str, research: bool = True) -> None:
 
 async def retry_import(dl_id: int) -> None:
     dl = db.one("SELECT * FROM downloads WHERE id=?", (dl_id,))
-    if not dl or not dl["dest_dir"]:
+    if not dl or not dl["dest_dir"] or dl["kind"] == "other":
         raise ValueError("Nothing to retry")
     if dl.get("torrent_hash"):
         from . import torrents

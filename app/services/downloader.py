@@ -140,6 +140,8 @@ def options() -> dict[str, str]:
         cats.append(s["nzbget_category_christmas"])
     if s.get("nzbget_category_audiobooks"):
         cats.append(s["nzbget_category_audiobooks"])
+    if s.get("nzbget_category_other"):
+        cats.append(s["nzbget_category_other"])
     for i, cat in enumerate(cats, 1):
         opts[f"Category{i}.Name"] = cat
         opts[f"Category{i}.Unpack"] = "yes"

@@ -34,6 +34,9 @@ moved to local; this file carries the context over.
 - **English only** (setting `english_only`, default on): `parser.not_english` rejects releases whose tags after the title name another language or MULTI/Multi-Audio/Dual Audio/DL/dubbed. Exception: a dual/multi-audio release (`parser.dual_audio`, not dubbed) is accepted in movie searches (not TV) when no English-only release is acceptable; not from RSS or for the backup-indexer check (`dual_fallback=False`).
 - **Manual .nzb upload** (Activity → Upload NZB, `app/manual_nzb.py`, `POST /api/nzb`): Movie/TV choice, title + version
   guessed from the release name (or picked), episodes mapped from SxxEyy; goes through `search.grab(nzb=…)` and normal import.
+  Type **Other** (2026-11-30, Brendan): any .nzb, no title: `manual_nzb.add_other` → NZBGet category `nzbget_category_other`
+  (default `other`, a built-in category) → `downloads.kind='other'`; when NZBGet finishes the importer only marks it
+  `completed` ("Saved in …") and leaves the files in completed/other/; failures aren't blocklisted or searched.
 - **Backup / restore** (`app/backup.py`, Settings → Backup): .zip = SQLite online-backup snapshot of omniarr.db +
   NZBGet queue + manifest; daily auto backup to /config/backups (keep 7); restore stops NZBGet, saves
   `before-restore-*.zip`, swaps the DB (migrations run), the scheduler pauses meanwhile (`backup.restoring`). Media not included.
@@ -81,7 +84,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 177 tests
+.venv/bin/pytest -q                       # 180 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
