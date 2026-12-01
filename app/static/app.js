@@ -1315,7 +1315,17 @@ function renderMusicSettings(el, s) {
       ["root_music", "Music folder", "folder", "Albums go in here as Letter / Artist / Album / 01- Title.flac. Empty = the /music mount if the container has one, else the first of /data/music/FLAC, /data/media/music/FLAC or /data/music that exists. Format folders next to it (e.g. Compressed next to FLAC) are checked for albums you already have."],
     ], s)}
     <span></span><div class="toolbar"><button class="primary" id="musave">Save</button><button id="mutest">Save &amp; check login</button></div>
-    <span></span><div id="mures2" class="small"></div></div>`;
+    <span></span><div id="mures2" class="small"></div></div>
+    <h3>Theremin Web key</h3>
+    <p class="small muted">Theremin Web uses this key to search, follow artists and download music through Omniarr (the Music part only). Paste it in Theremin Web → Settings. New key: the old one stops working at once.</p>
+    <div class="toolbar"><input id="thkey" readonly class="grow" style="font-family:monospace" value="…"><button id="thcopy">Copy</button><button id="thnew">New key</button></div>`;
+  api("/settings/theremin-key").then((r) => { if ($("#thkey")) $("#thkey").value = r.key; }).catch(() => {});
+  $("#thcopy").onclick = () => guard(async () => {
+    const k = $("#thkey").value;
+    try { await navigator.clipboard.writeText(k); } catch { $("#thkey").select(); document.execCommand("copy"); }
+    toast("Key copied");
+  });
+  $("#thnew").onclick = async () => { if (await ask("Make a new key? Theremin Web stops working with Omniarr until you paste the new one there.")) guard(async () => { $("#thkey").value = (await api("/settings/theremin-key", { method: "POST" })).key; toast("New key made"); }); };
   const save = () => api("/settings", { method: "PUT", body: collect($("#muform")) });
   $("#musave").onclick = () => guard(async () => { await save(); toast("Saved"); });
   $("#mutest").onclick = () => guard(async () => {
