@@ -32,6 +32,21 @@ moved to local; this file carries the context over.
 - **Hallmark tab** (`app/hallmark.py`, `#/hallmark`): Christmas movies from this year on: Hallmark Channel's Countdown to Christmas schedule from Wikipedia (`services/wikipedia.py`, MediaWiki API, "List of Hallmark Channel Original Movies (2020s)", matched to TMDB by title + year by `metadata.hallmark_schedule`; unmatched ones show as "Not on TMDB yet"), TMDB's Hallmark providers (`metadata.discover_christmas`) plus TMDB's Hallmark production companies (`metadata.hallmark_productions`) and Christmas-tab movies whose US release note names a Hallmark channel (`metadata.hallmark_premieres`); these catch upcoming premieres that aren't on Hallmark+ yet; the tab shows Coming up / Aired; with `hallmark_auto` on, job `hallmark` adds new ones every 6 h in `hallmark_tier` and they download once aired; added ids go in `hallmark_seen` so removed ones stay removed.
 - **Christmas** (`movies.christmas`, setting `christmas_folder`: a full path = its own root (folder = title folder only), a name = subfolder of root_movies; changing it runs `library.relocate_christmas`): added from the Christmas/Hallmark tabs or the movie page switch (`library.set_christmas` moves the folder); NZBGet category `nzbget_category_christmas`; scanner looks one level into it. Christmas tab = `#/christmas` → `renderProvider(0)` → `metadata.discover_christmas_all` (keywords + US TV premieres, with services), Hide Hallmark.
 - **English only** (setting `english_only`, default on): `parser.not_english` rejects releases whose tags after the title name another language or MULTI/Multi-Audio/Dual Audio/DL/dubbed. Exception: a dual/multi-audio release (`parser.dual_audio`, not dubbed) is accepted in movie searches (not TV) when no English-only release is acceptable; not from RSS or for the backup-indexer check (`dual_fallback=False`).
+- **Season packs** (2026-12-02, from Sonarr v5): `parser` reads multi-season packs (`S01-S03`, `S01.S02`, `Season 1-4`, → `seasons`)
+  and "Complete Series" (`complete_series`, every season > 0); `decide_episodes` maps them onto all those episodes and rejects any
+  pack with an episode not aired yet (air date after today, not merely dated). Import maps each file by its own SxxEyy.
+- **Fake releases** (2026-12-02, from Sonarr v5): `nzbfiles` reads the file names in an .nzb's subjects; `search.grab` refuses one
+  listing programs (`nzbfiles.DANGEROUS`: .exe .lnk .scr .bat ...; not .url/.par2) with `search.FakeRelease` (a ValueError),
+  blocklists it and the searches move to the next release (uploaded .nzbs are refused, not blocklisted). Programs packed in RARs
+  are caught at import (`importer.refuse_programs` → `FakeDownload`): the release folder is deleted (`discard_fake`, only when
+  ≥3 levels inside the download folder, else just the program files), blocklisted and searched again.
+- **Wanted** (`#/wanted`, admin, `app/wanted.py`, `/api/wanted/{missing|cutoff}`): Missing = monitored movies out at home
+  (`library.movie_available`) / aired monitored episodes with no file; Cutoff unmet = files where `library.cutoff_met` is false
+  (column says whether the quality or the TRaSH score goal is short). Paged server-side (50), filters kind / library / title.
+  "Search all shown" = `wanted.search_all` in the background: each movie, each (show, season) once; stops on `search.HOLD`.
+- **Calendar** (`#/calendar`, every user, `/api/calendar?start&end`, ≤62 days): episode air dates and movie cinema / digital /
+  disc dates for the whole library, one entry per title with each version's state; month grid, a day list on phones; specials off
+  by default (localStorage `omniarr-cal-specials`).
 - **Manual .nzb upload** (Activity → Upload NZB, `app/manual_nzb.py`, `POST /api/nzb`): Movie/TV choice, title + version
   guessed from the release name (or picked), episodes mapped from SxxEyy; goes through `search.grab(nzb=…)` and normal import.
   Type **Other** (2026-11-30, Brendan): any .nzb, no title: `manual_nzb.add_other` → NZBGet category `nzbget_category_other`
@@ -95,7 +110,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 192 tests
+.venv/bin/pytest -q                       # 219 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

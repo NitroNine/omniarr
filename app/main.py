@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audiobooks, auth, music, torrents, backup, collections_, db, hallmark, requests_, decision, importer, library, manual_nzb, scanner, search, trash
+from . import audiobooks, auth, music, torrents, backup, collections_, db, hallmark, requests_, decision, importer, library, manual_nzb, scanner, search, trash, wanted
 from .services import audible, bluray, downloader, metadata, newznab, nzbget
 from .services import mediaserver
 from .services import qbittorrent as qbt
@@ -1774,6 +1774,34 @@ def status():
 @app.get("/api/events")
 def events(limit: int = 200):
     return db.q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))
+
+
+# ---------------------------------------------------------- wanted / calendar --
+@app.get("/api/wanted/{which}")
+def wanted_list(which: str, kind: str = "", tier: str = "", q: str = "", page: int = 1, size: int = 50):
+    return {**wanted.page(which, kind, tier, q, page, size), "searching": wanted.search_running}
+
+
+class WantedSearchIn(BaseModel):
+    kind: str = ""
+    tier: str = ""
+    q: str = ""
+
+
+@app.post("/api/wanted/{which}/search")
+async def wanted_search(which: str, body: WantedSearchIn):
+    if which not in wanted.WHICH:
+        raise HTTPException(404)
+    if wanted.search_running:
+        return {"started": False, "message": "A search of the Wanted list is already running"}
+    n = len([r for r in wanted.items(which, body.kind, body.tier, body.q) if not r["download"]])
+    asyncio.create_task(wanted.search_all(which, body.kind, body.tier, body.q))
+    return {"started": True, "count": n}
+
+
+@app.get("/api/calendar")
+def calendar(start: str, end: str):
+    return wanted.calendar(start, end)
 
 
 @app.post("/api/tasks/{name}")
