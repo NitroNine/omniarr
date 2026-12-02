@@ -2,6 +2,7 @@
 following the same rules Radarr/Sonarr use with TRaSH quality profiles."""
 from __future__ import annotations
 
+import datetime
 import json
 from dataclasses import dataclass, field
 
@@ -237,6 +238,7 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release])
     by_date = {e["air_date"]: e for e in all_eps if e.get("air_date")}
     by_abs = {e["absolute"]: e for e in all_eps if e.get("absolute")}
     wanted_ids = {e["id"] for e in episodes}
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()  # same clock as wanted_episodes
     from .naming import strip_year
     out = []
     for rel in releases:
@@ -247,11 +249,16 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release])
                 or (rel.tvdb_id and rel.tvdb_id == series["tvdb_id"])):
             d.reject(f"Series mismatch ('{p.clean_name}')")
         covered: list[dict] = []
-        if p.full_season and p.season is not None:
-            covered = [e for e in all_eps if e["season"] == p.season]
-            aired = [e for e in covered if e.get("air_date")]
-            if len(aired) < len(covered):
-                d.reject("Season pack for a season that hasn't finished airing")
+        if p.full_season and (p.season is not None or p.complete_series):
+            if p.complete_series:  # every season of the show (specials aren't in these packs)
+                covered = [e for e in all_eps if e["season"] > 0]
+            else:
+                seasons = set(p.seasons or [p.season])
+                covered = [e for e in all_eps if e["season"] in seasons]
+            # An episode counts as aired only once its date has come, not merely because it has one.
+            if covered and any(not e.get("air_date") or e["air_date"] > today for e in covered):
+                d.reject("Pack covers episodes that haven't aired yet" if p.seasons or p.complete_series
+                         else "Season pack for a season that hasn't finished airing")
         elif p.season is not None and p.episodes:
             covered = [by_se[(p.season, n)] for n in p.episodes if (p.season, n) in by_se]
         elif p.air_date and p.air_date in by_date:
