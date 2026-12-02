@@ -109,6 +109,7 @@ async def lifespan(_app: FastAPI):
         await downloader.ensure()
     except Exception as e:  # noqa: BLE001
         log.warning("Built-in downloader didn't start: %s", e)
+    mediaserver.set_loop(asyncio.get_running_loop())
     task = asyncio.create_task(scheduler())
     log.info("Omniarr started — config dir %s", db.CONFIG_DIR)
     yield

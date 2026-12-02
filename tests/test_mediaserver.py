@@ -78,3 +78,45 @@ def test_settings_api(client, monkeypatch):
     assert s["media_server_api_key"] == "********"
     r = client.post("/api/media-server/test").json()
     assert r["ok"] and r["libraries"] == ["Movies", "TV Shows"]
+
+
+# ---- like Sonarr / Radarr's Connect: moves, deletes and renames too (2026-12-02, Brendan) ----
+def test_emby_deleted_and_moved_folders(env, monkeypatch):
+    calls = _fake(monkeypatch)
+    db.save_settings({"media_server_type": "emby", "media_server_url": "http://emby:8096", "media_server_api_key": "k",
+                      "media_server_path_from": "/data", "media_server_path_to": "/mnt"})
+    sent = asyncio.run(mediaserver.scan(["/data/movies/Elf (2003)"], deleted=["/data/Christmas Movies/Elf (2003)"]))
+    assert sent == ["/mnt/movies/Elf (2003)", "/mnt/Christmas Movies/Elf (2003)"]
+    assert calls[-1] == ("POST", "/Library/Media/Updated", {"Updates": [
+        {"Path": "/mnt/movies/Elf (2003)", "UpdateType": "Created"},
+        {"Path": "/mnt/Christmas Movies/Elf (2003)", "UpdateType": "Deleted"}]})
+
+
+def test_silo_deleted_folder_scans_its_parent(env, monkeypatch):
+    calls = _fake(monkeypatch)
+    db.save_settings({"media_server_type": "silo", "media_server_url": "http://silo:8090", "media_server_api_key": "sa_x"})
+    asyncio.run(mediaserver.scan([], deleted=["/data/TV/Old Show (2001)"]))
+    assert [c[2] for c in calls if c[1] == "/api/v2/scan"] == [{"library_id": "2", "path": "/mnt/user/media/TV"}]
+
+
+def test_delete_with_files_tells_the_server_from_a_worker_thread(env, monkeypatch):
+    from app import library
+    seen = []
+
+    async def scan(paths, deleted=()):
+        seen.append((list(paths), list(deleted)))
+        return []
+    monkeypatch.setattr(mediaserver, "scan", scan)
+    monkeypatch.setattr(mediaserver, "configured", lambda: True)
+    db.save_settings({"root_tv": str(env["data"] / "TV")})
+    sid = db.insert("series", {"tvdb_id": 1, "tmdb_id": 9, "title": "Show", "tier": "hd", "folder": "Show (2020)"})
+    folder = env["data"] / "TV" / "Show (2020)"
+    folder.mkdir(parents=True)
+
+    async def run():
+        mediaserver.set_loop(asyncio.get_running_loop())
+        await asyncio.to_thread(library.delete_version, "tv", sid, True)  # how the bulk delete runs it
+        await asyncio.sleep(0.05)
+    asyncio.run(run())
+    assert not folder.exists()
+    assert seen == [([], [str(folder)])]

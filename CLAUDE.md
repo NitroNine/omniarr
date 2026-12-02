@@ -119,7 +119,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 228 tests
+.venv/bin/pytest -q                       # 231 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
@@ -139,4 +139,4 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
 - Wants things to install/update "normally" on Unraid (template + registry image).
 - Doesn't want paid dependencies (hence TMDB for TV).
 - Searches use Usenet + NZBGet only. Torrents only by hand (2026-11-24, Brendan): built-in qBittorrent (`qbittorrent-nox` from Debian, `services/qbittorrent.py`, Web API on 127.0.0.1:16790, profile `/config/qbittorrent`, saves to `/data/torrents`, port 6882), linked to a title by a `downloads` row with `torrent_hash` (`torrents.py`); finished ones import by hardlink (`importer.TRANSFER_MODE`) and keep seeding.
-- After each movie/episode import the media server scans that title's folder (`services/mediaserver.py`, Settings → Media server; 2026-11-24, Brendan's request: Silo only scans nightly at 02:00). Silo: `POST /api/v2/scan {library_id, path}` with `Authorization: Bearer sa_…`; Jellyfin/Emby: `/Library/Media/Updated`.
+- After each movie/episode import the media server scans that title's folder (`services/mediaserver.py`, Settings → Media server; 2026-11-24, Brendan's request: Silo only scans nightly at 02:00). Silo: `POST /api/v2/scan {library_id, path}` with `Authorization: Bearer sa_…`; Jellyfin/Emby: `/Library/Media/Updated`. Also after moves (Christmas folder, 1080p ↔ 4K: old folder sent as Deleted, new as Created), deletes with files and renames (2026-12-02, like Sonarr/Radarr Connect; `mediaserver.scan(paths, deleted)`, `scan_soon` works from worker threads via `set_loop`). Tower uses Emby (http://10.78.78.3:8096, mapping /data → /mnt) since 2026-12-02; Silo is gone.

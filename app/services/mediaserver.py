@@ -1,5 +1,6 @@
-"""Tell the media server (Silo, Jellyfin or Emby) about new files right after an import, so they show up within a
-minute instead of at its next scheduled scan.
+"""Tell the media server (Silo, Jellyfin or Emby) about changes right away, like Sonarr / Radarr's Connect: after an
+import, a rename, a move (Christmas folder, 1080p ↔ 4K) and a delete, so the server shows them within a minute instead
+of at its next scheduled scan.
 
 - Silo: its own API, `POST /api/v2/scan {library_id, path}` (a subtree scan of that title's folder), with an API key
   (`Authorization: Bearer sa_…`) of an admin account.
@@ -22,6 +23,12 @@ from .. import db
 log = logging.getLogger("omniarr.mediaserver")
 TYPES = {"silo": "Silo", "jellyfin": "Jellyfin", "emby": "Emby"}
 _libs: tuple[float, list[dict]] | None = None  # (fetched, [{id, name, paths}])
+_loop: asyncio.AbstractEventLoop | None = None  # the app's loop, so worker threads (bulk deletes) can notify too
+
+
+def set_loop(loop: asyncio.AbstractEventLoop) -> None:
+    global _loop
+    _loop = loop
 
 
 class MediaServerError(RuntimeError):
@@ -111,17 +118,21 @@ def server_path(path: str, libs: list[dict]) -> tuple[dict, str] | None:
     return None
 
 
-async def scan(paths: list[str]) -> list[str]:
-    """Ask the server to scan these folders. Returns what was sent; never raises (logged instead)."""
+async def scan(paths: list[str], deleted: list[str] | tuple = ()) -> list[str]:
+    """Ask the server to scan these folders (`deleted` = folders that are gone, e.g. the old place of a moved or
+    removed title). Returns what was sent; never raises (logged instead)."""
     if not configured():
         return []
-    paths = list(dict.fromkeys(p for p in paths if p))
+    gone = set(p for p in deleted if p)
+    paths = list(dict.fromkeys([p for p in paths if p] + list(gone)))
     sent: list[str] = []
     try:
         kind = db.setting("media_server_type")
         if kind == "silo":
             libs = await libraries()
             for p in paths:
+                if p in gone:  # a folder that's gone can't be scanned: scan the folder that held it
+                    p = os.path.dirname(os.path.normpath(p))
                 hit = server_path(p, libs) or server_path(p, await libraries(fresh=True))
                 if not hit:
                     db.log(f"Silo has no library holding {p}; set the path mapping in Settings → Media server", "warn")
@@ -138,26 +149,31 @@ async def scan(paths: list[str]) -> list[str]:
             for p in paths:
                 hit = server_path(p, libs)
                 sp = hit[1] if hit else (_mapped(os.path.normpath(p)) or p)
-                ups.append({"Path": sp, "UpdateType": "Created"})
+                ups.append({"Path": sp, "UpdateType": "Deleted" if p in gone else "Created"})
                 sent.append(sp)
             if ups:
                 await _call("POST", "/Library/Media/Updated", {"Updates": ups})
     except MediaServerError as e:
         db.log(f"Couldn't tell the media server about new files: {e}", "warn")
         return sent
+    sent = list(dict.fromkeys(sent))
     if sent:
         db.log(f"Asked {TYPES[db.setting('media_server_type')]} to scan " + ", ".join(sent))
     return sent
 
 
-def scan_soon(paths: list[str]) -> None:
-    """Fire and forget from the importer (the import itself never waits on the media server)."""
+def scan_soon(paths: list[str], deleted: list[str] | tuple = ()) -> None:
+    """Fire and forget (the import / move / delete itself never waits on the media server). Works from the app's
+    loop and from worker threads."""
     if not configured():
         return
     try:
-        asyncio.get_running_loop().create_task(scan(paths))
+        asyncio.get_running_loop().create_task(scan(paths, deleted))
+        return
     except RuntimeError:
         pass
+    if _loop is not None and _loop.is_running():
+        asyncio.run_coroutine_threadsafe(scan(paths, deleted), _loop)
 
 
 async def test() -> dict:
