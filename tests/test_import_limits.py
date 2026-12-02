@@ -135,7 +135,8 @@ def test_quality_limits(env, monkeypatch):
     # 720p is never accepted now
     assert not decision.decide_movie(movie, [hd720])[0].accepted
 
-    # Have the WEB-DL: the Bluray is an upgrade
+    # Have the WEB-DL: the Bluray is an upgrade (when upgrades run automatically, or the search was asked for)
+    db.save_settings({"upgrades_automatic": True})
     db.update("movies", m["id"], {"file_path": "/x.mkv", "file_quality": "WEBDL-1080p", "file_score": d.score})
     movie = db.one("SELECT * FROM movies WHERE id=?", (m["id"],))
     assert decision.decide_movie(movie, [bluray])[0].accepted

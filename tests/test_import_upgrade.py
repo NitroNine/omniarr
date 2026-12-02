@@ -54,3 +54,39 @@ def test_movie_check_uses_profile_groups(env):
     assert not decision.worse_quality("movie", m, "WEBRip-1080p", "WEBDL-1080p")
     assert decision.worse_quality("movie", m, "WEBDL-720p", "Bluray-1080p")
     assert not decision.worse_quality("movie", m, None, "Bluray-1080p")
+
+
+# ---- upgrades only on request (2026-12-02, Brendan) ----
+def _rel(title):
+    from app.services.newznab import Release
+    return Release(title=title, guid=title, link="http://x/" + title, size=12 * 1024 ** 3, indexer="T", indexer_id=1)
+
+
+def test_upgrade_only_when_requested(env):
+    mid = db.insert("movies", {"tmdb_id": 1, "title": "Heat", "year": 1995, "tier": "hd", "monitored": 1, "runtime": 170,
+                               "file_path": "/m/heat.mkv", "file_quality": "WEBDL-720p", "file_score": 0})
+    movie = db.one("SELECT * FROM movies WHERE id=?", (mid,))
+    rels = [_rel("Heat.1995.1080p.BluRay.x264-GRP")]
+    d = decision.decide_movie(movie, rels)[0]
+    assert not d.accepted and "only when you search" in " ".join(d.reasons)
+    tok = decision.UPGRADE_REQUESTED.set(True)
+    try:
+        assert decision.decide_movie(movie, rels)[0].accepted
+    finally:
+        decision.UPGRADE_REQUESTED.reset(tok)
+    db.save_settings({"upgrades_automatic": True})
+    assert decision.decide_movie(movie, rels)[0].accepted
+
+
+def test_wanted_episodes_include_upgrades_only_on_request(env, monkeypatch):
+    from app import library
+    sid, eid, _old = _show(env, monkeypatch)
+    db.update("episodes", eid, {"file_quality": "HDTV-720p", "file_score": 0, "air_date": "2020-01-01"})
+    db.ex("UPDATE series SET monitored=1")
+    db.ex("UPDATE episodes SET monitored=1")
+    assert library.wanted_episodes(sid) == []
+    tok = decision.UPGRADE_REQUESTED.set(True)
+    try:
+        assert [e["id"] for e in library.wanted_episodes(sid)] == [eid]
+    finally:
+        decision.UPGRADE_REQUESTED.reset(tok)

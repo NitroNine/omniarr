@@ -2,6 +2,7 @@
 following the same rules Radarr/Sonarr use with TRaSH quality profiles."""
 from __future__ import annotations
 
+import contextvars
 import datetime
 import json
 from dataclasses import dataclass, field
@@ -9,6 +10,16 @@ from dataclasses import dataclass, field
 from . import db, trash
 from .parser import ParsedRelease, dual_audio, normalize_title, not_english, parse
 from .services.newznab import Release
+
+
+# Set while a search was asked for by hand (a title's Search button, interactive search, Wanted → Cutoff unmet
+# "Search all"). Without it, an existing file is only upgraded when setting `upgrades_automatic` is on
+# (2026-12-02, Brendan: "only upgrade the quality if requested on existing TV shows or movies").
+UPGRADE_REQUESTED: contextvars.ContextVar[bool] = contextvars.ContextVar("upgrade_requested", default=False)
+
+
+def upgrades_now() -> bool:
+    return bool(db.setting("upgrades_automatic") or UPGRADE_REQUESTED.get())
 
 
 @dataclass
@@ -174,10 +185,11 @@ def _upgrade_check(d: Decision, profile: trash.Profile, quality: str | None, sco
         return
     if d.rank is None:
         return
-    if d.rank < cur_rank and not quality_met:
-        return  # quality upgrade
-    if d.rank <= cur_rank and d.score >= cur_score + profile.min_upgrade_format_score:
-        return  # custom-format upgrade
+    if (d.rank < cur_rank and not quality_met) or \
+            (d.rank <= cur_rank and d.score >= cur_score + profile.min_upgrade_format_score):
+        if not upgrades_now():  # a real upgrade, but only grabbed when asked for
+            d.reject("Would upgrade the existing file: only when you search this title")
+        return
     d.reject(f"Not an upgrade over existing {quality} ({cur_score})")
 
 

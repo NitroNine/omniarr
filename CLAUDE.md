@@ -40,6 +40,12 @@ moved to local; this file carries the context over.
   blocklists it and the searches move to the next release (uploaded .nzbs are refused, not blocklisted). Programs packed in RARs
   are caught at import (`importer.refuse_programs` → `FakeDownload`): the release folder is deleted (`discard_fake`, only when
   ≥3 levels inside the download folder, else just the program files), blocklisted and searched again.
+- **Upgrades only on request** (2026-12-02, Brendan: he sometimes adds titles at lower quality on purpose): setting
+  `upgrades_automatic` (default off). Off = RSS, the backlog search and re-searches never replace an existing file;
+  `decision.UPGRADE_REQUESTED` (contextvar) is set by the title Search endpoints (incl. interactive) and by Wanted →
+  Cutoff unmet "Search all", and `library.wanted_episodes` only lists below-goal episodes then. The importer's
+  keep-the-better-file check uses `decision.worse_quality` (profile groups, same as the search; WEBDL = WEBRip) and
+  blocklists a release it refuses (`importer._block_kept`) so it can't be grabbed daily again.
 - **Wanted** (`#/wanted`, admin, `app/wanted.py`, `/api/wanted/{missing|cutoff}`): Missing = monitored movies out at home
   (`library.movie_available`) / aired monitored episodes with no file; Cutoff unmet = files where `library.cutoff_met` is false
   (column says whether the quality or the TRaSH score goal is short). Paged server-side (50), filters kind / library / title.
@@ -113,7 +119,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 226 tests
+.venv/bin/pytest -q                       # 228 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

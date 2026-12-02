@@ -122,6 +122,7 @@ async def search_all(which: str, kind: str = "", tier: str = "", q: str = "") ->
         return
     search_running = True
     from . import search
+    decision.UPGRADE_REQUESTED.set(which == "cutoff")  # "Search all" on Cutoff unmet is a request to upgrade
     done = 0
     try:
         rows = [r for r in items(which, kind, tier, q) if not r["download"]]

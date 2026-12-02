@@ -331,7 +331,8 @@ def wanted_episodes(series_id: int | None = None) -> list[dict]:
         params = (series_id,)
     rows = db.q(sql + " ORDER BY e.air_date DESC", params)
     out = []
-    upgrades = db.setting("upgrades_enabled")
+    from .decision import upgrades_now
+    upgrades = db.setting("upgrades_enabled") and upgrades_now()  # automatic, or this search was asked for
     profiles: dict = {}
     for e in rows:
         if not e["file_path"]:
