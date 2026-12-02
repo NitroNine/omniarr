@@ -251,7 +251,7 @@ async function renderMovies(sub) {  // #/movies leaves out the Christmas movies;
     <label class="small" title="Only titles out at home or on TV, so Omniarr can search for them now"><input type="checkbox" id="outf"> Already out only</label>
     <a href="${xmas ? "#/movies" : "#/movies/christmas"}"><button>${xmas ? "← Movies" : "Christmas movies"} (${others})</button></a>
     <a href="#/collections"><button>Collections</button></a><button id="selbtn" class="admin-only">Select</button>
-    <a href="#/add"><button class="primary">Add movie</button></a></div>${selBar()}<div class="grid" id="g"></div>`;
+    <a href="#/add/movie"><button class="primary">Add movie</button></a></div>${selBar()}<div class="grid" id="g"></div>`;
   const draw = () => {
     const f = $("#flt").value.toLowerCase(), t = $("#tierf").value, st = $("#statf").value, out = $("#outf").checked;
     $("#g").innerHTML = sortGroups("movie", movies).filter((vs) => (!out || vs[0].available) && (!f || vs[0].title.toLowerCase().includes(f)) && (!t || vs.some((m) => m.tier === t))
@@ -460,7 +460,7 @@ async function renderSeries() {
     ${sortSelect("tv")}
     <label class="small" title="Only titles out at home or on TV, so Omniarr can search for them now"><input type="checkbox" id="outf"> Already out only</label>
     <button id="selbtn" class="admin-only">Select</button>
-    <a href="#/add"><button class="primary">Add series</button></a></div>${selBar()}<div class="grid" id="g"></div>`;
+    <a href="#/add/series"><button class="primary">Add series</button></a></div>${selBar()}<div class="grid" id="g"></div>`;
   const draw = () => {
     const f = $("#flt").value.toLowerCase(), t = $("#tierf").value, out = $("#outf").checked;
     $("#g").innerHTML = sortGroups("tv", series).filter((vs) => (!out || vs.some((v) => v.aired > 0)) && (!f || vs[0].title.toLowerCase().includes(f)) && (!t || vs.some((s) => s.tier === t)))
@@ -568,7 +568,7 @@ async function monSeason(id, sn, on) {
 }
 
 // ---------------------------------------------------------------- add ---
-async function renderAdd() {
+async function renderAdd(start) {  // start: movie | series | collection (from that tab's Add button)
   view.innerHTML = `<h2>Add to library</h2>
   <div class="toolbar"><select id="kind"><option value="movie">Movie</option><option value="series">TV series</option><option value="collection">Movie collection / universe</option></select>
   <input id="term" class="grow" placeholder="Title, optionally with year — or tmdb:603 / tvdb:81189 (TV: tmdb:1399)" autofocus><button class="primary" id="go">Search</button></div>
@@ -583,6 +583,8 @@ async function renderAdd() {
       <label class="small"><input type="checkbox" id="nrsearch" checked> Search on add</label></div>
     <div class="grid" id="nrg"></div><div class="toolbar" style="justify-content:center;margin-top:16px"><button id="nrmore">Load more</button></div></div>`;
   pickDefault($("#nrtier"), ADD_DEFAULT.tier);
+  if (["movie", "series", "collection"].includes(start)) $("#kind").value = start;
+  if (start === "movie" || start === "series") (window._nr = window._nr || { where: "streaming" }).kind = start === "series" ? "tv" : "movie";
   newReleases();
   const go = () => guard(async () => {
     const kind = $("#kind").value, term = $("#term").value.trim();
@@ -881,7 +883,7 @@ async function openCollection(source, id) {
 async function renderCollections() {
   const rows = await api("/collections");
   view.innerHTML = `<div class="toolbar"><h2 class="grow">Collections <span class="muted small">(${rows.length})</span></h2>
-    <a href="#/add"><button class="primary">${addLabel()} a collection</button></a></div>
+    <a href="#/add/collection"><button class="primary">${addLabel()} a collection</button></a></div>
     ${rows.length ? `<div class="table-wrap"><table><tr><th></th><th>Collection</th><th>Have</th><th>Library</th><th>Auto-add new</th><th></th></tr>
     ${rows.map((c) => { const have = new Set(c.movies.filter((m) => m.file_path).map((m) => m.tmdb_id)).size; c.movies = groupVersions(c.movies, (m) => m.tmdb_id).map((vs) => vs[0]); return `<tr>
       <td>${c.poster ? `<img src="${esc(c.poster)}" alt="" style="width:46px;border-radius:4px">` : ""}</td>
