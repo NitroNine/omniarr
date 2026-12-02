@@ -129,6 +129,23 @@ def quality_order(quality: str | None, profile: trash.Profile | None = None) -> 
     return None
 
 
+def worse_quality(kind: str, item: dict, new: str | None, old: str | None) -> bool:
+    """True when a download of quality `new` is a step down from the existing `old` file. Qualities in the same
+    profile group (TRaSH's "WEB 1080p" = WEBDL + WEBRip) are equal, as in the search, where the custom-format
+    score decides between them; the overall order is only used when the profile doesn't rank both."""
+    if not new or not old:
+        return False
+    try:
+        p = profile_for(kind, item["tier"], item=item)
+        rn, ro = p.quality_rank(new), p.quality_rank(old)
+    except Exception:  # noqa: BLE001 - no profile: fall back to the overall order
+        rn = ro = None
+    if rn is not None and ro is not None:
+        return rn > ro
+    gn, go = quality_order(new), quality_order(old)
+    return gn is not None and go is not None and gn > go
+
+
 def _upgrade_check(d: Decision, profile: trash.Profile, quality: str | None, score: int | None) -> None:
     """Existing file present: only accept real upgrades, until cutoff is reached."""
     if not quality:
