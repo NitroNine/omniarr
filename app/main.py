@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audiobooks, auth, music, torrents, backup, collections_, db, hallmark, requests_, decision, importer, library, manual_nzb, scanner, search, trash, wanted
+from . import audiobooks, auth, music, torrents, backup, collections_, db, hallmark, requests_, decision, importer, library, manual_nzb, scanner, search, stats, trash, wanted
 from .services import audible, bluray, downloader, metadata, newznab, nzbget
 from .services import mediaserver
 from .services import qbittorrent as qbt
@@ -1797,6 +1797,11 @@ async def wanted_search(which: str, body: WantedSearchIn):
     n = len([r for r in wanted.items(which, body.kind, body.tier, body.q) if not r["download"]])
     asyncio.create_task(wanted.search_all(which, body.kind, body.tier, body.q))
     return {"started": True, "count": n}
+
+
+@app.get("/api/stats")
+def statistics():
+    return stats.summary()
 
 
 @app.get("/api/calendar")

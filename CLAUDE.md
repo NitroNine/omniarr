@@ -47,6 +47,9 @@ moved to local; this file carries the context over.
 - **Calendar** (`#/calendar`, every user, `/api/calendar?start&end`, ≤62 days): episode air dates and movie cinema / digital /
   disc dates for the whole library, one entry per title with each version's state; month grid, a day list on phones; specials off
   by default (localStorage `omniarr-cal-specials`).
+- **Stats** (`#/stats`, admin, `app/stats.py`, `/api/stats`): per library (Movies/TV × 1080p/4K) titles, files, size, average per
+  movie / per episode and a quality breakdown (a multi-episode file counts once); space on each library folder's disk (same
+  filesystem listed once); downloads grabbed / imported / failed in the last 30 days; biggest movies and shows; audiobook and music counts.
 - **Manual .nzb upload** (Activity → Upload NZB, `app/manual_nzb.py`, `POST /api/nzb`): Movie/TV choice, title + version
   guessed from the release name (or picked), episodes mapped from SxxEyy; goes through `search.grab(nzb=…)` and normal import.
   Type **Other** (2026-11-30, Brendan): any .nzb, no title: `manual_nzb.add_other` → NZBGet category `nzbget_category_other`
@@ -110,7 +113,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 219 tests
+.venv/bin/pytest -q                       # 223 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
