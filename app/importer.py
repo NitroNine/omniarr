@@ -9,12 +9,42 @@ import os
 import re
 import shutil
 
-from . import db, library, naming, trash
+from . import db, library, naming, nzbfiles, trash
 from .parser import parse
 from .services import downloader, mediainfo, mediaserver, nzbget
 
 VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".m2ts", ".wmv", ".mov", ".webm"}
 SUB_EXT = {".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".vtt"}
+
+
+class FakeDownload(RuntimeError):
+    """The finished download holds programs (.exe, .lnk ...): a fake or malware post, never imported."""
+
+
+def refuse_programs(source_dir: str) -> None:
+    bad = nzbfiles.programs_in(source_dir) if os.path.isdir(source_dir) else []
+    if bad:
+        raise FakeDownload(nzbfiles.reason(bad))
+
+
+def discard_fake(src: str) -> None:
+    """Delete a fake download: its release folder when that sits at least completed/<category>/<release> deep
+    in the download folder (never a category or the download folder itself), else just the program files."""
+    if not src or not os.path.isdir(src):
+        return
+    root = os.path.realpath(downloader.download_dir())
+    real = os.path.realpath(src)
+    rel = os.path.relpath(real, root)
+    if not rel.startswith("..") and len(rel.split(os.sep)) >= 3:
+        shutil.rmtree(real, ignore_errors=True)
+        return
+    for dp, _dn, fns in os.walk(real):
+        for f in fns:
+            if os.path.splitext(f)[1].lower() in nzbfiles.DANGEROUS:
+                try:
+                    os.remove(os.path.join(dp, f))
+                except OSError:
+                    pass
 
 
 def map_path(path: str) -> str:
@@ -175,6 +205,7 @@ def episode_file_name(series: dict, episodes: list[dict], rel, quality: str, cf_
 
 async def import_movie(dl: dict, source_dir: str) -> None:
     movie = db.one("SELECT * FROM movies WHERE id=?", (dl["movie_id"],))
+    refuse_programs(source_dir)
     files = video_files(source_dir)
     if not files and await unpack_nested(source_dir):
         files = video_files(source_dir)
@@ -211,6 +242,7 @@ async def import_episodes(dl: dict, source_dir: str) -> None:
     series = db.one("SELECT * FROM series WHERE id=?", (dl["series_id"],))
     ep_ids = json.loads(dl["episode_ids"] or "[]")
     eps = db.q(f"SELECT * FROM episodes WHERE id IN ({','.join('?' * len(ep_ids))})", tuple(ep_ids)) if ep_ids else []
+    refuse_programs(source_dir)
     files = video_files(source_dir)
     if not files and await unpack_nested(source_dir):
         files = video_files(source_dir)
@@ -325,6 +357,10 @@ async def process_downloads() -> None:
                     await _cleanup_source(src)
                 downloader.remove_nzb_copy(h.get("NZBFilename") or "")
                 db.ex("UPDATE downloads SET status='imported', message=NULL, updated=datetime('now') WHERE id=?", (dl["id"],))
+            except FakeDownload as e:  # programs instead of video: delete it, blocklist, search again
+                discard_fake(src)
+                downloader.remove_nzb_copy(h.get("NZBFilename") or "")
+                await fail_download(dl, str(e))
             except Exception as e:  # noqa: BLE001
                 db.ex("UPDATE downloads SET status='import_failed', message=?, updated=datetime('now') WHERE id=?",
                       (str(e), dl["id"]))

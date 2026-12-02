@@ -47,6 +47,11 @@ _REPACKN = re.compile(r"\brepack(\d)\b", re.I)
 _SXXEXX = re.compile(r"\bS(?P<s>\d{1,3})[ ._-]?(?P<eps>(?:E\d{1,4}(?:[-_]?E?\d{1,4})*))\b", re.I)
 _NXNN = re.compile(r"\b(?P<s>\d{1,2})x(?P<e>\d{2,3})\b", re.I)
 _SEASON_ONLY = re.compile(r"\b(?:S(?P<s>\d{1,3})(?![ ._-]?E\d)|Season[ ._-]?(?P<s2>\d{1,3}))\b", re.I)
+# Packs of several seasons: "S01-S03", "S01-03", "S01 S02 S03", "Season 1-3", "Seasons 1 to 3"; and whole-show packs.
+_SEASON_SPAN = re.compile(r"\bS(?P<a>\d{1,2})[ ]?(?:-|to)[ ]?S?(?P<b>\d{1,2})\b(?![ -]?E\d)|"
+                          r"\bSeasons?[ ]?(?P<a2>\d{1,2})[ ]?(?:-|to|thru|through)[ ]?(?P<b2>\d{1,2})\b", re.I)
+_SEASON_LIST = re.compile(r"\bS\d{1,2}(?:[ -]S\d{1,2})+\b(?![ -]?E\d)", re.I)
+_COMPLETE_SERIES = re.compile(r"\b(?:the[ ]?)?complete[ ](?:tv[ ])?(?:series|show)\b", re.I)
 _DAILY = re.compile(r"\b(?P<y>(19|20)\d{2})[ ._-](?P<m>\d{2})[ ._-](?P<d>\d{2})\b")
 _YEAR = re.compile(r"(?<![0-9])[(\[ ._-]?((?:19|20)\d{2})[)\] ._-]?(?![0-9p])")
 _GROUP = re.compile(r"-(?P<g>[A-Za-z0-9][A-Za-z0-9._]*?)(?:\[[^\]]*\])?(?:\.(?:nzb|mkv|mp4|avi))?$")
@@ -114,7 +119,7 @@ _FOREIGN = re.compile(
 def _title_end(norm: str) -> int:
     """Where the name part ends: at the year, SxxExx or resolution."""
     cut = len(norm)
-    for rx in (_SXXEXX, _DAILY, _SEASON_ONLY, _YEAR_ANY, _RES[0][1], _RES[1][1], _RES[2][1]):
+    for rx in (_SXXEXX, _DAILY, _SEASON_SPAN, _SEASON_ONLY, _COMPLETE_SERIES, _YEAR_ANY, _RES[0][1], _RES[1][1], _RES[2][1]):
         mm = rx.search(norm)
         if mm and mm.start() > 0:
             cut = min(cut, mm.start())
@@ -158,6 +163,8 @@ class ParsedRelease:
     season: int | None = None
     episodes: list[int] = field(default_factory=list)
     full_season: bool = False
+    seasons: list[int] = field(default_factory=list)  # every season in a multi-season pack (S01-S03 → [1, 2, 3])
+    complete_series: bool = False  # "Complete Series" with no season numbers: every season of the show
     air_date: str | None = None
     group: str | None = None
     proper: bool = False
@@ -220,6 +227,21 @@ class ParsedRelease:
         if len(self.episodes) > 1:
             return 2
         return 1 if self.episodes else 0
+
+
+def _season_span(p: ParsedRelease, norm: str) -> bool:
+    """A pack of several seasons: set season (the first), seasons and full_season."""
+    m = _SEASON_SPAN.search(norm)
+    if m:
+        a, b = int(m.group("a") or m.group("a2")), int(m.group("b") or m.group("b2"))
+        seasons = list(range(a, b + 1)) if 0 <= a < b <= a + 50 else []
+    else:
+        m = _SEASON_LIST.search(norm)
+        seasons = sorted({int(x) for x in re.findall(r"\d+", m.group(0))}) if m else []
+    if len(seasons) < 2:
+        return False
+    p.season, p.seasons, p.full_season = seasons[0], seasons, True
+    return True
 
 
 def _first(patterns, text):
@@ -290,6 +312,8 @@ def parse(title: str) -> ParsedRelease:
         if len(nums) == 2 and "-" in m.group("eps") and nums[1] > nums[0]:
             nums = list(range(nums[0], nums[1] + 1))
         p.episodes = nums
+    elif _season_span(p, norm):
+        pass
     else:
         m = _NXNN.search(norm)
         if m:
@@ -303,6 +327,8 @@ def parse(title: str) -> ParsedRelease:
                 if m:
                     p.season = int(m.group("s") or m.group("s2"))
                     p.full_season = True
+                elif _COMPLETE_SERIES.search(norm):
+                    p.full_season = p.complete_series = True
 
     # year: take the last plausible year that precedes quality tags
     years = [int(y) for y in _YEAR.findall(norm)]

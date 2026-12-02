@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from . import db, decision, library
+from . import db, decision, library, nzbfiles
 from .parser import normalize_title, parse
 from .services import newznab, nzbget
 
@@ -14,6 +14,22 @@ _last_space_log = 0.0
 
 class NoSpace(Exception):
     """The download disk can't hold this release on top of what's already queued."""
+
+
+class FakeRelease(ValueError):
+    """The .nzb lists programs (.exe, .lnk ...): a fake or malware post. Blocklisted; try the next release."""
+
+
+def refuse_programs(nzb: bytes, title: str, guid: str | None, blocklist: bool = True) -> None:
+    """Raise FakeRelease (and blocklist the release) when the .nzb's file list has programs in it."""
+    bad = nzbfiles.dangerous(nzbfiles.file_names(nzb))
+    if not bad:
+        return
+    why = nzbfiles.reason(bad)
+    if blocklist:
+        db.insert("blocklist", {"release_title": title, "guid": guid, "reason": why})
+    db.log(f"Refused {title}: {why}" + (" — blocklisted" if blocklist else ""), "warn")
+    raise FakeRelease(f"{title}: {why}")
 
 
 # Reasons to stop grabbing for now and leave the rest for a later search, without marking anything as searched.
@@ -58,8 +74,10 @@ async def grab(d: decision.Decision, kind: str, movie_id: int | None = None, ser
     """Send a release to NZBGet. `nzb` = the file itself (manual upload) instead of fetching it from the indexer."""
     rel = d.release
     await check_space(rel.size)
+    uploaded = nzb is not None
     if nzb is None:
         nzb = await newznab.fetch_nzb(rel.link)
+    refuse_programs(nzb, rel.title, rel.guid, blocklist=not uploaded)  # an uploaded file is the user's own choice
     s = db.get_settings()
     cat = s["nzbget_category_movies"] if kind == "movie" else s["nzbget_category_tv"]
     if kind == "movie" and s.get("nzbget_category_christmas") and \
@@ -96,10 +114,15 @@ async def search_movie(movie_id: int, auto_grab: bool = True) -> list[dict]:
             except newznab.IndexerBusy as e:
                 busy = e
                 continue
+            except FakeRelease:
+                continue  # blocklisted; the next best one
             db.update("movies", movie_id, {"last_search": db.one("SELECT datetime('now') t")["t"]})
             break
         else:
-            raise busy  # every acceptable release is on a paused indexer: search again when it's back
+            if busy:
+                raise busy  # every acceptable release is on a paused indexer: search again when it's back
+            db.update("movies", movie_id, {"last_search": db.one("SELECT datetime('now') t")["t"]})
+            db.log(f"Search for {movie['title']}: every acceptable release was a fake (programs in the .nzb)", "warn")
     else:
         db.update("movies", movie_id, {"last_search": db.one("SELECT datetime('now') t")["t"]})
         if auto_grab:
@@ -165,6 +188,8 @@ async def _grab_best_for_episodes(series: dict, decisions: list[decision.Decisio
             taken.update(d.episode_ids)
         except newznab.IndexerBusy as e:
             busy = e  # try the next release, maybe from another indexer
+        except FakeRelease:
+            continue  # blocklisted; the next best one covers these episodes
         except HOLD:
             raise
         except Exception as e:  # noqa: BLE001
@@ -204,9 +229,13 @@ async def _rss_sync() -> int:
                 continue
             m = db.one("SELECT * FROM movies WHERE id=?", (mid,))
             ds = decision.decide_movie(m, rs, dual_fallback=False)
-            if ds and ds[0].accepted:
-                await grab(ds[0], "movie", movie_id=mid)
+            for d in [d for d in ds if d.accepted]:
+                try:
+                    await grab(d, "movie", movie_id=mid)
+                except FakeRelease:
+                    continue  # blocklisted; try the next one in this feed
                 grabbed += 1
+                break
 
     wanted_eps = library.wanted_episodes()
     if wanted_eps:

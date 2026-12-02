@@ -315,6 +315,7 @@ async def grab(book: dict, rel: dict) -> int:
     from . import search as search_mod
     await search_mod.check_space(rel.get("size") or 0)
     nzb = await newznab.fetch_nzb(rel["link"])
+    search_mod.refuse_programs(nzb, rel["title"], rel.get("guid"))
     cat = db.setting("nzbget_category_audiobooks") or "audiobooks"
     nzb_id = await nzbget.add(nzb, rel["title"], cat, dupe_key=f"omniarr-audiobook-{book['id']}", dupe_score=int(rel.get("score") or 0))
     dl_id = db.insert("downloads", {
@@ -327,6 +328,7 @@ async def grab(book: dict, rel: dict) -> int:
 
 
 async def search_book(book_id: int, auto_grab: bool = True) -> list[dict]:
+    from . import search as search_mod
     book = get(book_id)
     if not book:
         raise ValueError("Audiobook not found")
@@ -347,6 +349,8 @@ async def search_book(book_id: int, auto_grab: bool = True) -> list[dict]:
         except newznab.IndexerBusy as e:
             busy = e
             continue
+        except search_mod.FakeRelease:
+            continue  # blocklisted; the next best one
         db.update("audiobooks", book_id, {"last_search": now})
         return results
     if busy:
