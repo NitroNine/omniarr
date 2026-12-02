@@ -60,6 +60,12 @@ def test_name_clash_from_tmdb(env, monkeypatch):
     assert asyncio.run(library.name_clash({"title": "Charmed", "year": 1998, "tmdb_id": 1981})) == "original"
     assert asyncio.run(library.name_clash({"title": "Charmed Nova Geração", "year": 2024, "tmdb_id": 5})) == ""
 
+    async def clone(term):
+        return [{"tmdb_id": 4194, "title": "Star Wars: The Clone Wars", "year": 2008},
+                {"tmdb_id": 3122, "title": "Star Wars: Clone Wars", "year": 2003}]
+    monkeypatch.setattr(metadata, "search_series", clone)
+    assert asyncio.run(library.name_clash({"title": "Star Wars: The Clone Wars", "year": 2008, "tmdb_id": 4194})) == ""
+
     async def down(term):
         raise RuntimeError("TMDB down")
     monkeypatch.setattr(metadata, "search_series", down)

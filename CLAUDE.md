@@ -35,6 +35,12 @@ moved to local; this file carries the context over.
 - **Season packs** (2026-12-02, from Sonarr v5): `parser` reads multi-season packs (`S01-S03`, `S01.S02`, `Season 1-4`, → `seasons`)
   and "Complete Series" (`complete_series`, every season > 0); `decide_episodes` maps them onto all those episodes and rejects any
   pack with an episode not aired yet (air date after today, not merely dated). Import maps each file by its own SxxEyy.
+- **Below-score fallback** (2026-12-02, Brendan: "grab it anyway"): when a search finds nothing acceptable for a
+  movie / episode, a release whose only fault is TRaSH's custom-format score minimum is taken (`decision._allow_low_score`,
+  `Decision.fallback`, sorts after every passing release); still an allowed quality, English, right title/year, size
+  limits, not blocklisted; never `NEVER_CFS` (BR-DISK, 3D, Extras, Upscaled, AV1). Searches only: RSS and the
+  backup-indexer check pass `fallback=False` / `dual_fallback=False`. Same name clash check and name-compare: exact
+  alphanumerics (Star Wars: Clone Wars ≠ Star Wars: The Clone Wars).
 - **Same-name shows** (2026-12-02, after the 1998 Charmed's yearless S02/S03 packs were imported as Charmed 2018):
   `series.name_clash` from TMDB on each refresh (`library.name_clash`: 'remake' = an older show has the name → a
   release must carry this show's year ±1; 'original' = only newer ones → a release naming another year is rejected;
@@ -125,7 +131,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 237 tests
+.venv/bin/pytest -q                       # 242 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

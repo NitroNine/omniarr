@@ -34,6 +34,7 @@ class Decision:
     reasons: list[str] = field(default_factory=list)
     episode_ids: list[int] = field(default_factory=list)
     dual_reason: str | None = None  # rejected as dual audio: allowed when nothing English-only is acceptable
+    fallback: bool = False  # accepted only because nothing passed TRaSH's score minimum (see _allow_low_score)
 
     def other_reasons(self) -> list[str]:
         return [r for r in self.reasons if r != self.dual_reason]
@@ -43,7 +44,7 @@ class Decision:
         self.reasons.append(why)
 
     def sort_key(self):
-        return (self.rank if self.rank is not None else 999, -self.score,
+        return (self.fallback, self.rank if self.rank is not None else 999, -self.score,
                 -(self.parsed.revision), -(self.release.size or 0))
 
     def to_dict(self) -> dict:
@@ -222,6 +223,27 @@ def _allow_dual(out: list[Decision]) -> None:
             d.dual_reason = None
 
 
+# Custom formats that mean the file isn't the plain movie / episode at all: never grabbed, even as a fallback.
+NEVER_CFS = {"BR-DISK", "3D", "Extras", "Upscaled", "AV1"}
+
+
+def _low_score_only(d: Decision) -> bool:
+    return (not d.accepted and bool(d.reasons) and all(r.startswith("Custom format score") for r in d.reasons)
+            and not NEVER_CFS.intersection(d.custom_formats or []))
+
+
+def _allow_low_score(out: list[Decision]) -> None:
+    """Nothing acceptable for an item: take a release whose only fault is TRaSH's custom-format score (x265 at
+    1080p, a group TRaSH ranks low...) rather than nothing (2026-12-02, Brendan: "grab it anyway"). It still has to
+    be an allowed quality, English, the right title, not blocklisted and a sensible size. Episodes: only for
+    episodes no acceptable release covers. Such a file is replaced only when you search the title again."""
+    covered = {eid for d in out if d.accepted for eid in (d.episode_ids or [0])}
+    for d in out:
+        if _low_score_only(d) and not covered.intersection(d.episode_ids or [0]):
+            d.accepted, d.fallback = True, True
+            d.reasons = [f"Below TRaSH's score minimum ({d.score}), taken because nothing better was found"]
+
+
 def _title_matches(parsed_name: str, *titles: str | None) -> bool:
     n = normalize_title(parsed_name)
     if not n:
@@ -253,11 +275,13 @@ def decide_movie(movie: dict, releases: list[Release], dual_fallback: bool = Tru
         out.append(d)
     if dual_fallback and not any(d.accepted for d in out):
         _allow_dual(out)
+    if dual_fallback and not any(d.accepted for d in out):
+        _allow_low_score(out)
     return sorted(out, key=lambda x: (not x.accepted, x.sort_key()))
 
 
 # --------------------------------------------------------------- episodes --
-def decide_episodes(series: dict, episodes: list[dict], releases: list[Release]) -> list[Decision]:
+def decide_episodes(series: dict, episodes: list[dict], releases: list[Release], fallback: bool = True) -> list[Decision]:
     """`episodes` = the episodes we're looking for (wanted). Releases are mapped
     onto them; a release covering any non-wanted / already-good episode is
     only accepted if every covered episode benefits."""
@@ -311,6 +335,8 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release])
                         break
             _size_ok(d, profile, series.get("runtime") or 0, len(covered))
         out.append(d)
+    if fallback:  # searches; RSS waits for releases that pass (it only sees a few)
+        _allow_low_score(out)
     return sorted(out, key=lambda x: (not x.accepted, x.sort_key()))
 
 

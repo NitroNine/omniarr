@@ -285,8 +285,12 @@ async def name_clash(s: dict) -> str | None:
     "Charmed.S02" pack of the 1998 show was imported as the 2018 one). 'remake' = an older show has the name, so a
     release must carry this show's year; 'original' = only newer ones do, so a release naming another year is theirs;
     '' = no clash; None = couldn't tell (TMDB down: keep what was known)."""
+    import re
+
     from .naming import strip_year
-    from .parser import normalize_title
+
+    def normalize_title(t: str) -> str:  # exact name: "Star Wars: Clone Wars" isn't "Star Wars: The Clone Wars"
+        return re.sub(r"[^0-9a-z]", "", t.lower())
     name = normalize_title(strip_year(s.get("title") or ""))
     if not name or not s.get("year"):
         return None
