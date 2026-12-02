@@ -17,6 +17,10 @@ VIDEO_EXT = {".mkv", ".mp4", ".avi", ".m4v", ".ts", ".m2ts", ".wmv", ".mov", ".w
 SUB_EXT = {".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".vtt"}
 
 
+class WrongShow(RuntimeError):
+    """A season pack holding episodes the season doesn't have: another show with the same name."""
+
+
 class FakeDownload(RuntimeError):
     """The finished download holds programs (.exe, .lnk ...): a fake or malware post, never imported."""
 
@@ -237,6 +241,22 @@ async def import_movie(dl: dict, source_dir: str) -> None:
     mediaserver.scan_soon([dest_dir])
 
 
+def _check_pack_fits(files: list[str], all_by_se: dict, series: dict) -> None:
+    """Every file of a pack must be an episode the show has: S02E22 in a 19-episode season means the pack is another
+    show of the same name (2026-12-02: the 1998 Charmed imported as Charmed 2018)."""
+    last: dict[int, int] = {}
+    for (sn, ep) in all_by_se:
+        last[sn] = max(last.get(sn, 0), ep)
+    extra = []
+    for f in files:
+        p = parse(os.path.splitext(os.path.basename(f))[0])
+        if p.season in last and p.season > 0 and p.episodes and max(p.episodes) > last[p.season]:
+            extra.append(f"S{p.season:02d}E{max(p.episodes):02d}")
+    if extra and series.get("name_clash"):  # elsewhere TMDB's numbering may just differ: the extras are skipped
+        raise WrongShow(f"Not {series['title']}: the pack has {', '.join(sorted(set(extra))[:5])}, which "
+                        f"{series['title']} ({series.get('year') or '?'}) doesn't have; another show of that name")
+
+
 async def import_episodes(dl: dict, source_dir: str) -> None:
     series = db.one("SELECT * FROM series WHERE id=?", (dl["series_id"],))
     ep_ids = json.loads(dl["episode_ids"] or "[]")
@@ -253,6 +273,7 @@ async def import_episodes(dl: dict, source_dir: str) -> None:
     if len(files) == 1 and len(eps) >= 1 and not parse(dl["release_title"]).full_season:
         plan.append((files[0], eps))
     else:
+        _check_pack_fits(files, all_by_se, series)
         for f in files:
             matched = match_episode_file(f, all_by_se)
             if matched:
@@ -363,7 +384,7 @@ async def process_downloads() -> None:
                     await _cleanup_source(src)
                 downloader.remove_nzb_copy(h.get("NZBFilename") or "")
                 db.ex("UPDATE downloads SET status='imported', message=NULL, updated=datetime('now') WHERE id=?", (dl["id"],))
-            except FakeDownload as e:  # programs instead of video: delete it, blocklist, search again
+            except (FakeDownload, WrongShow) as e:  # programs / another show: delete it, blocklist, search again
                 discard_fake(src)
                 downloader.remove_nzb_copy(h.get("NZBFilename") or "")
                 await fail_download(dl, str(e))

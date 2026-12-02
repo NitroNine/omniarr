@@ -277,6 +277,7 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release])
                                f"{strip_year(series['title'])} {series.get('year') or ''}")
                 or (rel.tvdb_id and rel.tvdb_id == series["tvdb_id"])):
             d.reject(f"Series mismatch ('{p.clean_name}')")
+        _name_clash_check(d, rel, series)
         covered: list[dict] = []
         if p.full_season and (p.season is not None or p.complete_series):
             if p.complete_series:  # every season of the show (specials aren't in these packs)
@@ -311,6 +312,22 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release])
             _size_ok(d, profile, series.get("runtime") or 0, len(covered))
         out.append(d)
     return sorted(out, key=lambda x: (not x.accepted, x.sort_key()))
+
+
+def _name_clash_check(d: Decision, rel: Release, series: dict) -> None:
+    """Another show has the same name (library.name_clash): the release's year (or indexer show id) must say
+    which one it is."""
+    if rel.tvdb_id and series.get("tvdb_id"):
+        if rel.tvdb_id != series["tvdb_id"]:
+            d.reject("Indexer says this is a different show")
+        return
+    clash, year, ry = series.get("name_clash") or "", series.get("year"), d.parsed.year
+    if not year:
+        return
+    if clash == "remake" and (not ry or abs(ry - year) > 1):
+        d.reject(f"Another show is also called {series['title']}: the release must say {year}")
+    elif clash == "original" and ry and abs(ry - year) > 1:
+        d.reject(f"Year mismatch ({ry}): that's the other show called {series['title']}")
 
 
 def active_download_for(kind: str, item_id: int) -> dict | None:

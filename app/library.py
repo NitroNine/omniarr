@@ -280,6 +280,29 @@ def _find_series(tvdb_id: int | None, tmdb_id: int | None, tier: str | None = No
     return None
 
 
+async def name_clash(s: dict) -> str | None:
+    """Whether another show on TMDB has exactly this name (Charmed 1998 / Charmed 2018; 2026-12-02 a yearless
+    "Charmed.S02" pack of the 1998 show was imported as the 2018 one). 'remake' = an older show has the name, so a
+    release must carry this show's year; 'original' = only newer ones do, so a release naming another year is theirs;
+    '' = no clash; None = couldn't tell (TMDB down: keep what was known)."""
+    from .naming import strip_year
+    from .parser import normalize_title
+    name = normalize_title(strip_year(s.get("title") or ""))
+    if not name or not s.get("year"):
+        return None
+    try:
+        results = await metadata.search_series(strip_year(s["title"]))
+    except Exception:  # noqa: BLE001
+        return None
+    years = [r["year"] for r in results if r.get("tmdb_id") != s.get("tmdb_id") and r.get("year")
+             and normalize_title(strip_year(r.get("title") or "")) == name]
+    if any(y < s["year"] for y in years):
+        return "remake"
+    if any(y > s["year"] for y in years):
+        return "original"
+    return ""
+
+
 async def refresh_series(series_id: int, initial_monitor: str | None = None) -> None:
     s = db.one("SELECT * FROM series WHERE id=?", (series_id,))
     if not s:
@@ -295,6 +318,9 @@ async def refresh_series(series_id: int, initial_monitor: str | None = None) -> 
     except Exception as e:  # noqa: BLE001
         db.log(f"Refreshing {s['title']} failed: {e}", "warn")
         return
+    clash = await name_clash({**s, **upd})
+    if clash is not None and clash != (s.get("name_clash") or ""):
+        db.update("series", series_id, {"name_clash": clash})
     eps = await metadata.series_episodes({**s, **d})
     today = date.today().isoformat()
     latest_season = max((e["season"] for e in eps), default=0)
