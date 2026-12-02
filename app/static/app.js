@@ -103,7 +103,7 @@ $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") clos
 
 // ------------------------------------------------------------- router ---
 const routes = { title: renderTitle, requests: (sub) => renderRequests(sub), discover: renderDiscover, collections: renderCollections, hallmark: renderHallmark, christmas: () => renderProvider(0), import: renderImport, movies: renderMovies, series: renderSeries, add: renderAdd, activity: renderActivity, settings: renderSettings, movie: renderMovie, show: renderShow };
-const ADMIN_PAGES = ["settings", "activity", "import", "music", "wanted"];
+const ADMIN_PAGES = ["settings", "activity", "import", "music", "wanted", "stats"];
 async function route() {
   let [, name = "movies", arg, ...rest] = location.hash.split("/");
   if (!isAdmin() && ADMIN_PAGES.includes(name)) { location.hash = "#/movies"; return; }
@@ -1069,6 +1069,48 @@ async function renderCalendar() {
     ${evs.length ? "" : '<p class="muted">Nothing in your library airs or comes out this month.</p>'}`;
 }
 routes.calendar = renderCalendar;
+
+// ------------------------------------------------------------ statistics ---
+const num = (n) => (n || 0).toLocaleString();
+function statBars(rows, total, label, value, tip) {
+  return `<div class="sbars">${rows.map((r) => `<div class="sbar" title="${esc(tip(r))}"><span class="sbl">${esc(label(r))}</span>
+    <span class="sbt"><span style="width:${total ? Math.max(1.5, 100 * r.count / total) : 0}%"></span></span><span class="sbv">${value(r)}</span></div>`).join("")}</div>`;
+}
+async function renderStats() {
+  const s = await api("/stats");
+  const libs = s.libraries, mv = libs.filter((l) => l.kind === "movie"), tv = libs.filter((l) => l.kind === "tv");
+  const sum = (a, k) => a.reduce((t, l) => t + (l[k] || 0), 0);
+  const ab = s.other.audiobooks, mu = s.other.music;
+  const tiles = [
+    ["Library size", size(sum(libs, "size")) || "0 MB", "movies + TV files"],
+    ["Movies", num(sum(mv, "files")), `files · ${num(sum(mv, "titles"))} titles`],
+    ["Episodes", num(sum(tv, "episodes")), `of ${num(sum(tv, "aired"))} aired · ${num(sum(tv, "titles"))} shows`],
+    ["Audiobooks", num(ab.have), `in library · ${num(ab.wanted)} wanted`],
+    ["Music albums", num(mu.albums), `downloaded · ${num(mu.following)} artists followed`],
+  ];
+  view.innerHTML = `<h2>Statistics</h2>
+    <div class="stiles">${tiles.map(([t, v, sub]) => `<div class="panel stile"><div class="small muted">${t}</div><div class="sval">${v}</div><div class="small muted">${sub}</div></div>`).join("")}</div>
+    <h3>Libraries</h3>
+    <div class="sgrid">${libs.map((l) => { const files = sum(l.qualities, "count");
+      return `<div class="panel"><div class="toolbar" style="margin-bottom:8px"><b class="grow">${esc(l.name)}</b><span class="small muted">${size(l.size) || "0 MB"}</span></div>
+        <p class="small muted">${l.kind === "movie" ? `${num(l.files)} of ${num(l.titles)} movies have a file${l.christmas ? ` · ${num(l.christmas)} Christmas` : ""} · average ${size(l.avg) || "–"} per movie`
+          : `${num(l.titles)} shows · ${num(l.episodes)} of ${num(l.aired)} aired episodes · average ${size(l.avg) || "–"} per episode`}</p>
+        ${l.qualities.length ? statBars(l.qualities, files, (r) => r.quality, (r) => `${num(r.count)} <span class="muted">· ${size(r.size) || "–"}</span>`,
+          (r) => `${r.quality}: ${r.count} file${r.count === 1 ? "" : "s"}, ${size(r.size) || "size unknown"} (${Math.round(100 * r.count / files)}%)`) : '<p class="muted small">No files yet.</p>'}</div>`; }).join("") || '<p class="muted">Nothing in the library yet.</p>'}</div>
+    <h3>Disks</h3>
+    <div class="panel">${s.disks.map((d) => { const pct = d.total ? 100 * d.used / d.total : 0;
+      return `<div class="sdisk" title="${esc(d.path)}"><div class="toolbar" style="margin:0 0 4px"><b class="grow">${esc(d.names.join(", "))}</b><span class="small">${size(d.free)} free of ${size(d.total)}</span></div>
+        <div class="sbt big"><span class="${pct >= 95 ? "full" : pct >= 85 ? "high" : ""}" style="width:${pct}%"></span></div><div class="small muted">${Math.round(pct)}% used${pct >= 95 ? " · nearly full" : pct >= 85 ? " · getting full" : ""}</div></div>`; }).join("") || '<p class="muted">No library folders found.</p>'}</div>
+    <h3>Last ${s.activity.days} days</h3>
+    <div class="table-wrap"><table><tr><th></th><th>Grabbed</th><th>Imported</th><th>Failed</th><th>Imported size</th></tr>
+      ${s.activity.kinds.map((k) => `<tr><td>${esc(k.kind)}</td><td>${num(k.grabbed)}</td><td>${num(k.imported)}</td><td>${k.failed ? `<span class="chip bad">${num(k.failed)}</span>` : "0"}</td><td>${size(k.size) || "–"}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">No downloads.</td></tr>'}
+      ${s.activity.music ? `<tr><td>Music</td><td>${num(s.activity.music)}</td><td colspan="3" class="small muted">albums and songs from Deezer</td></tr>` : ""}</table></div>
+    <p class="small muted">${num(s.activity.blocklisted)} release${s.activity.blocklisted === 1 ? "" : "s"} blocklisted in this time.</p>
+    <h3>Biggest</h3>
+    <div class="sgrid">${[["Movies", s.biggest.movies, "movie"], ["Shows", s.biggest.shows, "show"]].map(([t, rows, page]) => `<div class="panel"><b>${t}</b>
+      ${rows.length ? `<table class="small">${rows.map((r) => `<tr><td><a href="#/${page}/${r.id}">${esc(r.title)}</a> ${tierChip(r.tier)}</td><td class="muted">${page === "movie" ? esc(r.quality || "") : `${num(r.files)} files`}</td><td style="text-align:right">${size(r.size)}</td></tr>`).join("")}</table>` : '<p class="muted small">Nothing yet.</p>'}</div>`).join("")}</div>`;
+}
+routes.stats = renderStats;
 
 // ------------------------------------------------------------ audiobooks ---
 // Audible catalog → pick an edition → Omniarr finds it on the indexers → NZBGet → the audiobooks folder.
