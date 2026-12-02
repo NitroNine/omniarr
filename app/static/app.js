@@ -1108,7 +1108,7 @@ async function renderStats() {
     <p class="small muted">${num(s.activity.blocklisted)} release${s.activity.blocklisted === 1 ? "" : "s"} blocklisted in this time.</p>
     <h3>Biggest</h3>
     <div class="sgrid">${[["Movies", s.biggest.movies, "movie"], ["Shows", s.biggest.shows, "show"]].map(([t, rows, page]) => `<div class="panel"><b>${t}</b>
-      ${rows.length ? `<table class="small">${rows.map((r) => `<tr><td><a href="#/${page}/${r.id}">${esc(r.title)}</a> ${tierChip(r.tier)}</td><td class="muted">${page === "movie" ? esc(r.quality || "") : `${num(r.files)} files`}</td><td style="text-align:right">${size(r.size)}</td></tr>`).join("")}</table>` : '<p class="muted small">Nothing yet.</p>'}</div>`).join("")}</div>`;
+      ${rows.length ? `<table class="small">${rows.map((r) => `<tr><td><a href="#/${page}/${r.id}">${esc(r.title)}</a> ${tierChip(r.tier)}</td><td class="muted">${page === "movie" ? esc(r.quality || "") : `${num(r.files)} file${r.files === 1 ? "" : "s"}`}</td><td style="text-align:right">${size(r.size)}</td></tr>`).join("")}</table>` : '<p class="muted small">Nothing yet.</p>'}</div>`).join("")}</div>`;
 }
 routes.stats = renderStats;
 
