@@ -248,6 +248,7 @@ MIGRATIONS = [
     ("movies", "christmas", "INTEGER DEFAULT 0"),
     ("movies", "profile", "TEXT"),  # own TRaSH profile; NULL = the library's
     ("series", "profile", "TEXT"),
+    ("series", "name_clash", "TEXT"),  # 'remake' | 'original' | '' (another TMDB show has the same name)
     ("indexers", "audio_categories", "TEXT DEFAULT '3030'"),
     ("downloads", "audiobook_id", "INTEGER"),
     ("downloads", "torrent_hash", "TEXT"),  # torrents added by hand and linked to a title (torrents.py)

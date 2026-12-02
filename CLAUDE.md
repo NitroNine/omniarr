@@ -35,6 +35,12 @@ moved to local; this file carries the context over.
 - **Season packs** (2026-12-02, from Sonarr v5): `parser` reads multi-season packs (`S01-S03`, `S01.S02`, `Season 1-4`, → `seasons`)
   and "Complete Series" (`complete_series`, every season > 0); `decide_episodes` maps them onto all those episodes and rejects any
   pack with an episode not aired yet (air date after today, not merely dated). Import maps each file by its own SxxEyy.
+- **Same-name shows** (2026-12-02, after the 1998 Charmed's yearless S02/S03 packs were imported as Charmed 2018):
+  `series.name_clash` from TMDB on each refresh (`library.name_clash`: 'remake' = an older show has the name → a
+  release must carry this show's year ±1; 'original' = only newer ones → a release naming another year is rejected;
+  indexer tvdbid, when given, decides). For such shows a season pack holding episodes past the season's last one is
+  refused at import (`importer.WrongShow`: deleted, blocklisted, searched again); for other shows the extras are only
+  skipped (TMDB numbering can differ).
 - **Fake releases** (2026-12-02, from Sonarr v5): `nzbfiles` reads the file names in an .nzb's subjects; `search.grab` refuses one
   listing programs (`nzbfiles.DANGEROUS`: .exe .lnk .scr .bat ...; not .url/.par2) with `search.FakeRelease` (a ValueError),
   blocklists it and the searches move to the next release (uploaded .nzbs are refused, not blocklisted). Programs packed in RARs
@@ -119,7 +125,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 231 tests
+.venv/bin/pytest -q                       # 237 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
