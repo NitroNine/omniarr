@@ -1048,6 +1048,7 @@ def delete_movie(mid: int, delete_files: bool = False):
 
 @app.post("/api/movies/{mid}/search")
 async def search_movie(mid: int, interactive: bool = False):
+    decision.UPGRADE_REQUESTED.set(True)  # asked for by hand: may replace the existing file
     return await search.search_movie(mid, auto_grab=not interactive)
 
 
@@ -1254,6 +1255,7 @@ async def refresh_series(sid: int):
 
 @app.post("/api/series/{sid}/search")
 async def search_series(sid: int, season: int | None = None, episode_id: int | None = None, interactive: bool = False):
+    decision.UPGRADE_REQUESTED.set(True)
     return await search.search_series(sid, season=season, episode_id=episode_id, auto_grab=not interactive)
 
 

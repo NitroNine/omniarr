@@ -216,6 +216,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "rss_interval_minutes": 15,
     "series_refresh_hours": 12,
     "upgrades_enabled": True,
+    "upgrades_automatic": False,  # RSS / backlog replace existing files too (off = only on request)
     # Per-library overrides of the TRaSH profile, keyed movies_hd / movies_uhd / tv_hd / tv_uhd:
     # {"allowed": [quality item names] | null, "cutoff": item name | "", "upgrades": bool,
     #  "cutoff_score": int | null}
