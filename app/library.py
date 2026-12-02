@@ -382,6 +382,7 @@ def change_tier(kind: str, item_id: int, tier: str) -> None:
         else:
             for e in db.q("SELECT id, file_path FROM episodes WHERE series_id=? AND file_path IS NOT NULL", (item_id,)):
                 db.update("episodes", e["id"], {"file_path": e["file_path"].replace(old, new, 1)})
+        _tell_server([new], [old])
     db.update(table, item_id, {"tier": tier})
     db.log(f"Moved {item['title']} to the {TIER_NAMES[tier]} library")
 
@@ -416,6 +417,7 @@ def _move_movie(m: dict, on: bool, old_value: str | None, new_value: str | None)
         db.update("movies", v["id"], {"christmas": int(on), "folder": new_rel, "file_path": fp})
     if moved:
         db.log(f"Moved {m['title']} to {os.path.dirname(new)}")
+        _tell_server([new], [old])
     return moved
 
 
@@ -451,12 +453,23 @@ def delete_version(kind: str, item_id: int, delete_files: bool = False) -> None:
                                              "AND file_path IS NOT NULL", (item_id,))]
             for p in filter(None, paths):
                 _delete_with_subs(p)
+            _tell_server([folder])  # the other version's files stay: rescan the folder
         elif os.path.isdir(folder):
             shutil.rmtree(folder, ignore_errors=True)
+            _tell_server([], [folder])
     if kind == "tv":
         db.ex("DELETE FROM episodes WHERE series_id=?", (item_id,))
     db.ex(f"DELETE FROM {table} WHERE id=?", (item_id,))
     db.log(f"Removed {item['title']} [{TIER_NAMES.get(item['tier'], item['tier'])}]")
+
+
+def _tell_server(paths: list[str], deleted: list[str] | tuple = ()) -> None:
+    """Let the media server know a title's folder changed or went away (never fails the move / delete)."""
+    try:
+        from .services import mediaserver
+        mediaserver.scan_soon(paths, deleted)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _delete_with_subs(video: str) -> None:

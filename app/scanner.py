@@ -240,7 +240,10 @@ async def rescan_movie(movie_id: int, rename: bool = False) -> dict:
         rel = parse(os.path.splitext(os.path.basename(video))[0])
         mi = await mediainfo.probe(video)
         name = importer.movie_file_name(movie, rel, quality, cfs, mi)
+        before = video
         video = await _rename_into_place(video, os.path.join(folder, name + os.path.splitext(video)[1].lower()))
+        if video != before:
+            library._tell_server([folder])
     db.update("movies", movie_id, {"file_path": video, "file_quality": quality, "file_score": score,
                                    "file_size": os.path.getsize(video)})
     return {"files": 1, "quality": quality, "score": score}
@@ -264,6 +267,7 @@ async def rescan_series(series_id: int, rename: bool = False) -> dict:
         groups[f] = matched
     profile = decision.profile_for("tv", series["tier"], item=series)
     with_files = 0
+    renamed = False
     for f, episodes in groups.items():
         episodes = [e for e in episodes if found.get(e["id"]) == f]
         if not episodes:
@@ -276,6 +280,7 @@ async def rescan_series(series_id: int, rename: bool = False) -> dict:
             name = importer.episode_file_name(series, episodes, rel, quality, cfs, mi)
             dest_dir = os.path.join(root, library.season_folder_name(episodes[0]["season"]))
             path = await _rename_into_place(f, os.path.join(dest_dir, name + os.path.splitext(f)[1].lower()))
+            renamed = renamed or path != f
         size = os.path.getsize(path)
         for e in episodes:
             db.update("episodes", e["id"], {"file_path": path, "file_quality": quality, "file_score": score,
@@ -287,6 +292,8 @@ async def rescan_series(series_id: int, rename: bool = False) -> dict:
             db.update("episodes", e["id"], {"file_path": None, "file_quality": None, "file_score": None, "file_size": None})
     if rename and os.path.isdir(root):
         _remove_empty_dirs(root)
+    if renamed:
+        library._tell_server([root])
     return {"files": len(groups), "episodes": with_files}
 
 
