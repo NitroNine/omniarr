@@ -77,6 +77,8 @@ def profile_for(kind: str, tier: str, apply_overrides: bool = True, item: dict |
         key = s[f"profile_{library_key(kind, tier)}"]  # that profile is gone from TRaSH: back to the library's
         own = None
     p = st.build_profile(kind, key, s.get("trash_score_set") or "default")
+    if kind == "tv" and (item or {}).get("prefer_x265"):
+        p = _prefer_x265(p, st)
     ov = (s.get("quality_overrides") or {}).get(library_key(kind, tier)) or {}
     if own:
         ov = {k: v for k, v in ov.items() if k in ("upgrades", "cutoff_score")}
@@ -98,6 +100,20 @@ def profile_for(kind: str, tier: str, apply_overrides: bool = True, item: dict |
         p.upgrade_allowed = False
     if ov.get("cutoff_score") not in (None, ""):
         p.cutoff_format_score = int(ov["cutoff_score"])
+    return p
+
+
+# A show set to "Prefer x265 1080p" (2026-12-02, Brendan: small HEVC WEB releases like Vyndros's are fine for
+# some shows): TRaSH's x265 (HD) penalty (-10000) becomes a bonus above any other release's score, so x265 wins.
+X265_BONUS = 5000
+
+
+def _prefer_x265(p: trash.Profile, st) -> trash.Profile:
+    import copy
+    p = copy.copy(p)
+    cfs = st.cfs[trash._app(p.kind)]
+    p.format_scores = {tid: (X265_BONUS if (cfs.get(tid) and cfs[tid].name.lower().startswith("x265")) else sc)
+                       for tid, sc in p.format_scores.items()}
     return p
 
 

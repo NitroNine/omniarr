@@ -249,6 +249,7 @@ MIGRATIONS = [
     ("movies", "profile", "TEXT"),  # own TRaSH profile; NULL = the library's
     ("series", "profile", "TEXT"),
     ("series", "name_clash", "TEXT"),  # 'remake' | 'original' | '' (another TMDB show has the same name)
+    ("series", "prefer_x265", "INTEGER DEFAULT 0"),  # x265 1080p releases preferred instead of refused
     ("indexers", "audio_categories", "TEXT DEFAULT '3030'"),
     ("downloads", "audiobook_id", "INTEGER"),
     ("downloads", "torrent_hash", "TEXT"),  # torrents added by hand and linked to a title (torrents.py)

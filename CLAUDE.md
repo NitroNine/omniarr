@@ -41,6 +41,9 @@ moved to local; this file carries the context over.
   limits, not blocklisted; never `NEVER_CFS` (BR-DISK, 3D, Extras, Upscaled, AV1). Searches only: RSS and the
   backup-indexer check pass `fallback=False` / `dual_fallback=False`. Same name clash check and name-compare: exact
   alphanumerics (Star Wars: Clone Wars ≠ Star Wars: The Clone Wars).
+- **Prefer x265 1080p** (2026-12-02, Brendan, after replacing Charmed with Vyndros's AMZN WEB-DL HEVC): `series.prefer_x265`,
+  a checkbox when adding a show (Add page results + New releases TV, admin) and on the show page. `decision.profile_for`
+  turns TRaSH's x265 custom formats (name starts "x265", -10000) into `X265_BONUS` (+5000) for that show, so x265 wins.
 - **Same-name shows** (2026-12-02, after the 1998 Charmed's yearless S02/S03 packs were imported as Charmed 2018):
   `series.name_clash` from TMDB on each refresh (`library.name_clash`: 'remake' = an older show has the name → a
   release must carry this show's year ±1; 'original' = only newer ones → a release naming another year is rejected;
@@ -131,7 +134,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 242 tests
+.venv/bin/pytest -q                       # 244 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

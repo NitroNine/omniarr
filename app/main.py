@@ -1072,6 +1072,7 @@ class AddSeries(BaseModel):
     monitor: str = "all"
     search: bool = True
     profile: str | None = None  # own quality profile; empty = the library's
+    prefer_x265: bool = False  # take small x265 (HEVC) 1080p releases first
 
 
 @app.post("/api/series")
@@ -1082,6 +1083,8 @@ async def add_series(body: AddSeries):
     for s in added:
         if prof:
             db.update("series", s["id"], {"profile": prof})
+        if body.prefer_x265:
+            db.update("series", s["id"], {"prefer_x265": 1})
     for s in added:
         if body.search and body.monitor != "none":
             asyncio.create_task(_job(f"search-series-{s['id']}", lambda sid=s["id"]: search.search_series(sid)))
@@ -1133,6 +1136,8 @@ def edit_series(sid: int, body: dict):
         db.update("series", sid, {"series_type": body["series_type"]})
     if "profile" in body:
         db.update("series", sid, {"profile": _check_profile("tv", body["profile"])})
+    if "prefer_x265" in body:
+        db.update("series", sid, {"prefer_x265": int(bool(body["prefer_x265"]))})
     return {"ok": True}
 
 
