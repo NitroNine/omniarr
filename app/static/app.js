@@ -103,7 +103,7 @@ $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") clos
 
 // ------------------------------------------------------------- router ---
 const routes = { title: renderTitle, requests: (sub) => renderRequests(sub), discover: renderDiscover, collections: renderCollections, hallmark: renderHallmark, christmas: () => renderProvider(0), import: renderImport, movies: renderMovies, series: renderSeries, add: renderAdd, activity: renderActivity, settings: renderSettings, movie: renderMovie, show: renderShow };
-const ADMIN_PAGES = ["settings", "activity", "import", "music"];
+const ADMIN_PAGES = ["settings", "activity", "import", "music", "wanted"];
 async function route() {
   let [, name = "movies", arg, ...rest] = location.hash.split("/");
   if (!isAdmin() && ADMIN_PAGES.includes(name)) { location.hash = "#/movies"; return; }
@@ -974,6 +974,101 @@ async function renderActivity(sub = "queue") {
   }
 }
 routes.activity = (sub) => renderActivity(sub || "queue");
+
+// ---------------------------------------------------------------- wanted ---
+// Missing = monitored movies out at home / aired episodes with no file; Cutoff unmet = files below the library's goal.
+const WT = { kind: "", tier: "", q: "", page: 1 };
+async function renderWanted(sub = "missing") {
+  if (!["missing", "cutoff"].includes(sub)) sub = "missing";
+  view.innerHTML = `<div class="tabs2">${[["missing", "Missing"], ["cutoff", "Cutoff unmet"]].map(([k, l]) => `<button class="${k === sub ? "active" : ""}" onclick="WT.page=1;location.hash='#/wanted/${k}'">${l}</button>`).join("")}</div>
+    <div class="toolbar"><input id="wq" placeholder="Filter by title…" value="${esc(WT.q)}">
+      <select id="wk"><option value="">Movies + TV</option><option value="movie">Movies</option><option value="tv">TV</option></select>
+      <select id="wtier"><option value="">All libraries</option><option value="hd">1080p</option><option value="uhd">4K</option></select>
+      <span class="grow"></span><button class="primary" id="wsa">Search all shown</button></div>
+    <div id="wsum" class="small muted"></div><div id="wl"><p class="muted">Loading…</p></div>`;
+  $("#wk").value = WT.kind; $("#wtier").value = WT.tier;
+  let timer = null;
+  const draw = () => guard(async () => {
+    const r = await api(`/wanted/${sub}?kind=${WT.kind}&tier=${WT.tier}&q=${encodeURIComponent(WT.q)}&page=${WT.page}`);
+    WT.page = r.page;
+    $("#wsum").innerHTML = `<p>${r.total ? `${r.total} wanted: ${r.counts.movie} movie${r.counts.movie === 1 ? "" : "s"}, ${r.counts.tv} episode${r.counts.tv === 1 ? "" : "s"}` : ""}${r.searching ? ' · <span class="chip warn">Searching the list…</span>' : ""}</p>`
+      + (sub === "cutoff" && !r.upgrades ? '<p class="rej">Upgrades are switched off in Settings → Profiles, so these aren\'t searched for automatically.</p>' : "");
+    $("#wsa").disabled = !r.total || r.searching;
+    if (!r.items.length) { $("#wl").innerHTML = `<p class="muted">${sub === "missing" ? "Nothing missing." : "Everything is at its library's goal quality."}</p>`; return; }
+    window._wt = r.items;
+    $("#wl").innerHTML = `<div class="table-wrap"><table><tr><th>Title</th><th>Episode</th><th>${sub === "missing" ? "Out since" : "Date"}</th><th>Library</th>${sub === "cutoff" ? "<th>Short of the goal</th>" : ""}<th>Last searched</th><th></th></tr>
+      ${r.items.map((it, i) => `<tr><td><a href="${it.href}">${esc(it.title)}</a>${it.year ? ` <span class="muted small">(${it.year})</span>` : ""}</td>
+        <td class="small">${it.kind === "movie" ? '<span class="muted">Movie</span>' : esc(it.label)}</td><td class="small">${esc(it.date || "")}</td><td>${tierChip(it.tier)}</td>
+        ${sub === "cutoff" ? `<td class="small">${esc(it.goal || "")}</td>` : ""}
+        <td class="small muted">${it.last_search ? esc(it.last_search.slice(0, 16)) : "Never"}</td>
+        <td>${it.download ? `<span class="chip warn">${esc(it.download.status)} ${Math.round(it.download.progress)}%</span>` : `<button class="small" onclick="wantedSearch(this, ${i})">Search</button>`}</td></tr>`).join("")}</table></div>
+      ${r.pages > 1 ? `<div class="toolbar" style="margin-top:10px"><button ${r.page <= 1 ? "disabled" : ""} id="wprev">‹ Previous</button><span class="small muted">Page ${r.page} of ${r.pages}</span><button ${r.page >= r.pages ? "disabled" : ""} id="wnext">Next ›</button></div>` : ""}`;
+    if ($("#wprev")) $("#wprev").onclick = () => { WT.page--; draw(); };
+    if ($("#wnext")) $("#wnext").onclick = () => { WT.page++; draw(); };
+  });
+  $("#wq").oninput = () => { clearTimeout(timer); timer = setTimeout(() => { WT.q = $("#wq").value.trim(); WT.page = 1; draw(); }, 300); };
+  $("#wk").onchange = () => { WT.kind = $("#wk").value; WT.page = 1; draw(); };
+  $("#wtier").onchange = () => { WT.tier = $("#wtier").value; WT.page = 1; draw(); };
+  $("#wsa").onclick = () => guard(async () => {
+    if (!(await ask(`Search every ${sub === "missing" ? "missing" : "below-goal"} item shown here? Each movie and each season is searched once, one after another; it can take a while.`, "Search all"))) return;
+    const r = await api(`/wanted/${sub}/search`, { method: "POST", body: { kind: WT.kind, tier: WT.tier, q: WT.q } });
+    toast(r.started ? `Searching ${r.count} item${r.count === 1 ? "" : "s"} in the background. Activity → Events shows what happened` : r.message);
+    draw();
+  });
+  draw();
+}
+async function wantedSearch(btn, i) {
+  const it = window._wt[i];
+  btn.disabled = true; btn.textContent = "Searching…";
+  await guard(async () => {
+    const r = it.kind === "movie" ? await api(`/movies/${it.id}/search`, { method: "POST" })
+      : await api(`/series/${it.series_id}/search?episode_id=${it.id}`, { method: "POST" });
+    toast(r.some((x) => x.accepted) ? `${it.title}: release grabbed` : `${it.title}: nothing acceptable found (${r.length} result${r.length === 1 ? "" : "s"})`);
+  });
+  route();
+}
+routes.wanted = (sub) => renderWanted(sub || "missing");
+
+// -------------------------------------------------------------- calendar ---
+// Episode air dates and movie cinema / digital / disc dates for everything in the library, a month at a time.
+const CAL = { month: null, specials: (() => { try { return localStorage.getItem("omniarr-cal-specials") === "1"; } catch { return false; } })() };
+const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const CAL_STATE = { have: "In library", wanted: "Missing", downloading: "Downloading", upcoming: "Coming up", unmonitored: "Not monitored" };
+async function renderCalendar() {
+  const now = new Date();
+  if (!CAL.month) CAL.month = new Date(now.getFullYear(), now.getMonth(), 1);
+  const first = CAL.month, last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
+  const start = new Date(first); start.setDate(first.getDate() - ((first.getDay() + 6) % 7));  // the Monday on or before the 1st
+  const end = new Date(last); end.setDate(last.getDate() + (6 - ((last.getDay() + 6) % 7)));   // the Sunday on or after the last day
+  const title = first.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  view.innerHTML = `<div class="toolbar"><h2 class="grow">${esc(title)}</h2>
+    <button id="cprev">‹ Previous</button><button id="ctoday">Today</button><button id="cnext">Next ›</button>
+    <label class="small"><input type="checkbox" id="cspec" ${CAL.specials ? "checked" : ""}> Specials</label></div>
+    <div class="chips cal-legend">${Object.entries(CAL_STATE).map(([k, v]) => `<span class="cev st-${k}">${v}</span>`).join("")}</div>
+    <div id="cal"><p class="muted">Loading…</p></div>`;
+  $("#cprev").onclick = () => { CAL.month = new Date(first.getFullYear(), first.getMonth() - 1, 1); renderCalendar(); };
+  $("#cnext").onclick = () => { CAL.month = new Date(first.getFullYear(), first.getMonth() + 1, 1); renderCalendar(); };
+  $("#ctoday").onclick = () => { CAL.month = null; renderCalendar(); };
+  $("#cspec").onchange = () => { CAL.specials = $("#cspec").checked; try { localStorage.setItem("omniarr-cal-specials", CAL.specials ? "1" : "0"); } catch { /* private mode */ } renderCalendar(); };
+  const evs = (await api(`/calendar?start=${isoDay(start)}&end=${isoDay(end)}`)).filter((e) => CAL.specials || e.type !== "episode" || e.season > 0);
+  const byDay = {};
+  evs.forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
+  const today = isoDay(now);
+  const days = [];
+  for (const d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) days.push(new Date(d));
+  const ev = (e) => {
+    const st = e.versions[0].state;
+    const what = e.type === "movie" ? e.release : `S${String(e.season).padStart(2, "0")}E${String(e.episode).padStart(2, "0")}`;
+    const tip = `${e.title}${e.type === "episode" && e.ep_title ? " · " + e.ep_title : ""} · ${what} · ${e.versions.map((v) => `${TIER_LABEL[v.tier]}: ${CAL_STATE[v.state]}${v.quality ? " (" + v.quality + ")" : ""}`).join(", ")}`;
+    return `<a class="cev st-${st}" href="${e.href}" title="${esc(tip)}"><b>${esc(e.title)}</b> <span class="muted">${esc(what)}</span>${e.versions.length > 1 ? e.versions.map((v) => ` <span class="ctier st-${v.state}">${v.tier === "uhd" ? "4K" : "1080p"}</span>`).join("") : ""}</a>`;
+  };
+  $("#cal").innerHTML = `<div class="cal">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("")}
+    ${days.map((d) => { const k = isoDay(d), list = byDay[k] || [];
+      return `<div class="day${d.getMonth() !== first.getMonth() ? " other" : ""}${k === today ? " today" : ""}${list.length ? "" : " empty"}">
+        <div class="dnum"><span class="dlong">${d.toLocaleDateString(undefined, { weekday: "short" })} </span>${d.getDate()}<span class="dlong"> ${d.toLocaleDateString(undefined, { month: "short" })}</span></div>${list.map(ev).join("")}</div>`; }).join("")}</div>
+    ${evs.length ? "" : '<p class="muted">Nothing in your library airs or comes out this month.</p>'}`;
+}
+routes.calendar = renderCalendar;
 
 // ------------------------------------------------------------ audiobooks ---
 // Audible catalog → pick an edition → Omniarr finds it on the indexers → NZBGet → the audiobooks folder.

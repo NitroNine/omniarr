@@ -205,3 +205,33 @@ table.kv tr:last-child th, table.kv tr:last-child td { border-bottom: 0; }
 @media (max-width: 600px) { .abbook { flex-direction: column; } .abbook > img { width: 140px; } }
 .abgenre { margin-top: 18px; }
 .abgenre h3 { margin: 0; }
+
+/* Calendar: a month grid; on phones a list of the days that have something */
+.cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--border); gap: 1px; }
+.cal .dow { font-size: 12px; color: var(--muted); padding: 6px; background: var(--panel); font-weight: 600; }
+.cal .day { min-height: 96px; padding: 4px; background: var(--panel); min-width: 0; }
+.cal .day.other { background: var(--bg); }
+.cal .day.other .dnum { opacity: .55; }
+.cal .day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+.cal .dnum { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.cal .day.today .dnum { color: var(--accent); font-weight: 700; }
+.cal .dlong { display: none; }
+.cev { display: block; font-size: 11px; line-height: 1.35; padding: 2px 5px; margin-bottom: 3px; border-left: 3px solid var(--muted); background: var(--chip); border-radius: 3px; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cev:hover { filter: brightness(1.08); }
+.cal-legend { margin-bottom: 10px; gap: 6px; }
+.cal-legend .cev { display: inline-block; margin: 0; }
+.st-have { border-left-color: var(--ok); }
+.st-wanted { border-left-color: var(--bad); }
+.st-downloading { border-left-color: var(--warn); }
+.st-upcoming { border-left-color: var(--accent); }
+.st-unmonitored { opacity: .6; }
+.ctier { font-size: 10px; padding: 0 3px; border-radius: 3px; border-left: 3px solid var(--muted); background: var(--panel); }
+@media (max-width: 700px) {
+  .cal { display: block; background: none; border: 0; }
+  .cal .dow, .cal .day.empty { display: none; }
+  .cal .day { min-height: 0; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; padding: 6px; }
+  .cal .day.other { background: var(--panel); }
+  .cal .dlong { display: inline; }
+  .cal .dnum { font-size: 13px; color: var(--text); font-weight: 600; }
+  .cev { font-size: 13px; white-space: normal; }
+}
