@@ -477,6 +477,7 @@ async function renderSeries() {
 // Anime, SQP and other-language ones (French, German...) only if already chosen.
 const plainProfile = (p) => !p.name.startsWith("[") && p.name !== "Base Profile";
 // Owner's choice: adding defaults to the 4K library with "Remux only 2160p" (when those options are there).
+const X265_TIP = "Take small x265 (HEVC) 1080p releases first, e.g. Amazon WEB-DLs re-encoded by Vyndros. TRaSH normally refuses them.";
 const ADD_DEFAULT = { tier: "uhd", profile: "remux-only-2160p" };
 function pickDefault(sel, value) { if (sel && [...sel.options].some((o) => o.value === value)) sel.value = value; }
 function profileOptions(profiles, libLabel, current, prefix = "") {
@@ -519,6 +520,7 @@ async function renderShow(id) {
       <select id="qprof" title="Quality profile for this version: the library's, or any TRaSH profile"><option>Quality…</option></select>
       <select id="stype"><option value="standard">Standard</option><option value="daily">Daily</option><option value="anime">Anime</option></select>
       <label><input type="checkbox" id="mon" ${s.monitored ? "checked" : ""}> Monitored</label>
+      <label title="${X265_TIP}"><input type="checkbox" id="x265" ${s.prefer_x265 ? "checked" : ""}> Prefer x265 1080p</label>
       <button id="rs">Rescan folder</button>
       <button class="danger" id="del">${multi ? `Remove ${TIER_LABEL[s.tier]} version` : "Delete"}</button></div></div></div></div>
     ${Object.keys(seasons).sort((a, b) => b - a).map((sn) => {
@@ -541,6 +543,10 @@ async function renderShow(id) {
   qualitySelect("tv", s);
   $("#stype").onchange = () => guard(() => api("/series/" + id, { method: "PUT", body: { series_type: $("#stype").value } }));
   $("#mon").onchange = () => guard(() => api("/series/" + id, { method: "PUT", body: { monitored: $("#mon").checked } }));
+  $("#x265").onchange = () => guard(async () => {
+    await api("/series/" + id, { method: "PUT", body: { prefer_x265: $("#x265").checked } });
+    toast($("#x265").checked ? "x265 1080p releases come first. Search the show to replace existing files" : "Back to TRaSH's usual choice");
+  });
   $("#as").onclick = () => guard(async () => { $("#as").disabled = true; const r = await api(`/series/${id}/search`, { method: "POST" }); toast(`${r.filter((x) => x.accepted).length} acceptable releases found`); route(); });
   $("#rs").onclick = () => rescan(`/series/${id}/rescan`);
   $("#rf").onclick = () => guard(async () => { await api(`/series/${id}/refresh`, { method: "POST" }); toast("Refreshed"); route(); });
@@ -573,6 +579,7 @@ async function renderAdd() {
       <span class="grow"></span>
       <label>${addLabel()} for <select id="nrtier">${tierOptions()}</select></label><span id="nrqw"></span>
       <select id="nrmon" title="TV: which episodes to monitor"><option value="all">All episodes</option><option value="future">Future episodes</option><option value="latest">Latest season</option></select>
+      ${isAdmin() ? `<label class="small" id="nrx265w" title="${X265_TIP}"><input type="checkbox" id="nrx265"> Prefer x265 1080p</label>` : ""}
       <label class="small"><input type="checkbox" id="nrsearch" checked> Search on add</label></div>
     <div class="grid" id="nrg"></div><div class="toolbar" style="justify-content:center;margin-top:16px"><button id="nrmore">Load more</button></div></div>`;
   pickDefault($("#nrtier"), ADD_DEFAULT.tier);
@@ -600,6 +607,7 @@ async function renderAdd() {
         ${(r.library_tiers || []).length ? `<span class="chip ok">In library: ${r.library_tiers.map((x) => TIER_LABEL[x]).join(", ")}</span>` : ""}
         <select id="t${i}">${tierOptions(true, r.library_tiers || [])}</select>${qsel(i)}
         ${kind === "series" ? `<select id="m${i}"><option value="all">All episodes</option><option value="future">Future episodes</option><option value="latest">Latest season</option>${isAdmin() ? '<option value="none">None</option>' : ""}</select>` : ""}
+        ${kind === "series" && isAdmin() ? `<label class="small" title="${X265_TIP}"><input type="checkbox" id="x${i}"> Prefer x265 1080p</label>` : ""}
         <label class="small"><input type="checkbox" id="s${i}" checked> Search now</label>
         <button class="primary" onclick="addItem('${kind}', ${i}, this)">${addLabel()}</button>`}</div></div>`).join("") || '<p class="muted" style="padding:12px">No results.</p>';
     res.forEach((_, i) => { pickDefault($("#t" + i), ADD_DEFAULT.tier); pickDefault($("#q" + i), ADD_DEFAULT.profile); });
@@ -617,6 +625,7 @@ async function newReleases() {
     tabs.forEach((b) => b.classList.toggle("active", b.dataset.k === nr.kind));
     $("#nrwhere").style.display = nr.kind === "movie" ? "" : "none";
     $("#nrmon").style.display = nr.kind === "tv" ? "" : "none";
+    if ($("#nrx265w")) $("#nrx265w").style.display = nr.kind === "tv" ? "" : "none";
     $("#nrwhere").value = nr.where;
     const svc = nr.kind === "tv" || nr.where === "streaming";
     $("#nrsvc").style.display = svc ? "" : "none";
@@ -655,7 +664,7 @@ async function nrAdd(i, btn) {
   btn.disabled = true; btn.textContent = isAdmin() ? "Adding…" : "Requesting…";
   await guard(async () => {
     const common = { tmdb_id: r.tmdb_id, tier: $("#nrtier").value, search: $("#nrsearch").checked, profile: ($("#nrq") || {}).value || undefined };
-    const item = await addOrRequest(nr.kind, nr.kind === "tv" ? { ...common, monitor: $("#nrmon").value } : common);
+    const item = await addOrRequest(nr.kind, nr.kind === "tv" ? { ...common, monitor: $("#nrmon").value, prefer_x265: !!($("#nrx265") || {}).checked } : common);
     r.library_tiers = item.requested ? [] : [common.tier];
     btn.outerHTML = item.requested ? '<span class="chip warn">Requested</span>' : '<span class="chip ok">Added</span>';
     if (isAdmin()) toast(`Added ${item.title}`);
@@ -684,7 +693,7 @@ async function addItem(kind, i, btn) {
     btn.textContent = isAdmin() ? "Adding…" : "Requesting…";
     const res = kind === "movie"
       ? await addOrRequest("movie", { tmdb_id: r.tmdb_id, tier: $("#t" + i).value, search: $("#s" + i).checked, profile: ($("#q" + i) || {}).value || undefined })
-      : await addOrRequest("tv", { tvdb_id: r.tvdb_id || undefined, tmdb_id: r.tmdb_id || undefined, tier: $("#t" + i).value, monitor: $("#m" + i).value, search: $("#s" + i).checked, profile: ($("#q" + i) || {}).value || undefined });
+      : await addOrRequest("tv", { tvdb_id: r.tvdb_id || undefined, tmdb_id: r.tmdb_id || undefined, tier: $("#t" + i).value, monitor: $("#m" + i).value, search: $("#s" + i).checked, profile: ($("#q" + i) || {}).value || undefined, prefer_x265: !!($("#x" + i) || {}).checked });
     if (isAdmin()) toast(`Added ${res.title}`);
     btn.textContent = res.requested ? "Requested" : "Added";
   });
