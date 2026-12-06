@@ -54,7 +54,7 @@ def test_movie_end_to_end(env, monkeypatch):
         if method == "listgroups":
             return []
         if method == "history":
-            return [{"NZBID": 42, "Status": "SUCCESS/ALL", "DestDir": str(dl_dir), "FinalDir": ""}]
+            return [{"NZBID": 42, "Status": "SUCCESS/ALL", "DestDir": str(dl_dir), "FinalDir": "", "DownloadTimeSec": 316}]
         return None
     monkeypatch.setattr(newznab, "search_movie", fake_search)
     monkeypatch.setattr(newznab, "fetch_nzb", fake_fetch)
@@ -87,6 +87,7 @@ def test_movie_end_to_end(env, monkeypatch):
     assert os.path.exists(movie["file_path"])
     assert os.path.exists(movie["file_path"][:-4] + ".en.srt")
     assert db.one("SELECT status FROM downloads")["status"] == "imported"
+    assert db.one("SELECT download_secs FROM downloads")["download_secs"] == 316  # Activity → History "/ 5:16"
 
     # Switching to 4K changes the profile; the file stays in the movie's folder
     library.change_tier("movie", m["id"], "uhd")

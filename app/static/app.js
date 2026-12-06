@@ -1144,7 +1144,7 @@ async function renderActivity(sub = "queue") {
   if (sub === "queue" || sub === "history") {
     const rows = (await api("/queue")).filter((d) => (sub === "queue") === ["queued", "downloading", "importing", "import_failed"].includes(d.status));
     el.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Item</th><th>Release</th><th>Quality</th><th>Score</th><th>Status</th><th></th></tr>
-      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || (d.music_track_id ? "Song" : d.kind === "other" ? "Manual download" : ""))}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}</div>${d.message ? `<div class="${d.status === "completed" ? "small muted" : "rej"}">${esc(d.message)}</div>` : ""}</td>
+      ${rows.map((d) => `<tr><td>${esc(d.movie_title || d.series_title || d.audiobook_title || d.music_title || (d.music_track_id ? "Song" : d.kind === "other" ? "Manual download" : ""))}</td><td>${esc(d.release_title)}<div class="small muted">${esc(d.indexer)} · ${size(d.size)} · ${esc(d.added)}${d.download_secs != null ? ` / <span title="Time to download">${clock(d.download_secs)}</span>` : ""}</div>${d.message ? `<div class="${d.status === "completed" ? "small muted" : "rej"}">${esc(d.message)}</div>` : ""}</td>
       <td>${esc(d.quality)}</td><td>${d.score ?? ""}</td><td>${statusChip(d)}${d.status === "downloading" ? `<div class="progress"><div style="width:${d.progress}%"></div></div>` : ""}</td>
       <td>${d.status === "import_failed" ? `<button class="small" onclick="retryImport(${d.id})">Retry import</button> ` : ""}${(d.music_album_id || d.music_track_id) && d.status === "failed" ? `<button class="small" onclick="retryImport(${d.id})">Try again</button> ` : ""}${sub === "queue" ? (d.torrent_hash ? `<a href="#/activity/torrents"><button class="small">Torrent…</button></a>` : `<button class="small danger" onclick="rmDl(${d.id})">Remove</button>`) : ""}</td></tr>`).join("")}</table></div>` : '<p class="muted">Empty.</p>';
     if (sub === "queue") setTimeout(() => { if (location.hash.startsWith("#/activity/queue") || location.hash === "#/activity") renderActivity("queue"); }, 10000);
@@ -1682,6 +1682,10 @@ function spdDraw() {
   const top = peak || 1, W = 300, H = 60, step = W / (SPD_KEEP - 1), x0 = W - (s.length - 1) * step;
   const pts = s.map((v, i) => `${(x0 + i * step).toFixed(1)},${(H - 2 - (v / top) * (H - 6)).toFixed(1)}`);
   g.innerHTML = s.length < 2 ? "" : `<polygon points="${x0.toFixed(1)},${H} ${pts.join(" ")} ${W},${H}" class="spdarea"/><polyline points="${pts.join(" ")}" class="spdline"/>`;
+}
+function clock(sec) {  // 316 → 5:16, 3753 → 1:02:33
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = String(sec % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 }
 function dur(sec) {
   sec = Math.round(sec);
