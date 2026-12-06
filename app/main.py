@@ -984,7 +984,7 @@ async def add_movie(body: AddMovie):
     prof = _check_profile("movie", body.profile)
     added = await library.add_movie_tiers(body.tmdb_id, body.tier, body.monitored, christmas=body.christmas)
     for m in added:
-        if prof:
+        if prof and _profile_fits(prof, m["tier"]):
             db.update("movies", m["id"], {"profile": prof})
             m["profile"] = prof
     for m in added:
@@ -1049,6 +1049,12 @@ def edit_movie(mid: int, body: dict):
     return get_movie(mid)
 
 
+def _profile_fits(key: str | None, tier: str) -> bool:
+    """With tier 'both', one picked profile mustn't put a 2160p profile on the 1080p version (or the reverse)."""
+    k = (key or "").lower()
+    return not (("2160p" in k and tier != "uhd") or (("1080p" in k or "720p" in k) and tier == "uhd"))
+
+
 def _check_profile(kind: str, key: str | None) -> str | None:
     """A title's own quality profile: a TRaSH profile key, or empty = the library's."""
     if not key:
@@ -1107,7 +1113,7 @@ async def add_series(body: AddSeries):
     prof = _check_profile("tv", body.profile)
     added = await library.add_series_tiers(body.tvdb_id, body.tier, body.monitor, tmdb_id=body.tmdb_id)
     for s in added:
-        if prof:
+        if prof and _profile_fits(prof, s["tier"]):
             db.update("series", s["id"], {"profile": prof})
         if body.prefer_x265:
             db.update("series", s["id"], {"prefer_x265": 1})

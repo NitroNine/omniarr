@@ -75,3 +75,19 @@ def test_people_open_to_requesters(client, monkeypatch):
     kid.post("/api/auth/login", json={"username": "kid", "password": "kidpassword"})
     assert kid.get("/api/people?q=keanu").status_code == 200
     assert kid.get("/api/people/6384").status_code == 200
+
+
+def test_both_tiers_get_only_a_fitting_profile(client, monkeypatch):
+    """1080p + 4K with Remux only 2160p picked: the 4K version gets it, the 1080p version keeps its library's."""
+    from app import library, main
+    assert main._profile_fits("remux-only-2160p", "uhd") and not main._profile_fits("remux-only-2160p", "hd")
+    assert main._profile_fits("web-1080p", "hd") and not main._profile_fits("web-1080p", "uhd")
+    assert main._profile_fits("anime", "hd") and main._profile_fits(None, "uhd")
+
+    async def add(tmdb_id, tier, monitored=True, christmas=False):
+        return [db.one("SELECT * FROM movies WHERE id=?", (db.insert("movies", {"tmdb_id": tmdb_id, "title": "X", "tier": t, "folder": "/x"}),))
+                for t in (["hd", "uhd"] if tier == "both" else [tier])]
+    monkeypatch.setattr(library, "add_movie_tiers", add)
+    monkeypatch.setattr(main, "_check_profile", lambda kind, key: key)
+    client.post("/api/movies", json={"tmdb_id": 77, "tier": "both", "search": False, "profile": "remux-only-2160p"})
+    assert {r["tier"]: r["profile"] for r in db.q("SELECT tier, profile FROM movies WHERE tmdb_id=77")} == {"hd": None, "uhd": "remux-only-2160p"}

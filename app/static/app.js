@@ -487,6 +487,22 @@ function profileOptions(profiles, libLabel, current, prefix = "") {
   return `<option value="">${prefix}${esc(libLabel)}</option>` + main.map(opt).join("")
     + (more.length ? `<optgroup label="More">${more.map(opt).join("")}</optgroup>` : "");
 }
+// Quality menu beside "Add for <library>" (admins; requests carry no quality). It follows the library picked:
+// 4K → Remux only (ADD_DEFAULT.profile, when that kind has it), 1080p → the library's quality.
+async function addQualityMenu(wrap, kind, tierSel, id) {
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  if (!isAdmin()) return;
+  const d = await api(`/profiles/${kind}/uhd`).catch(() => null);
+  if (!d || !wrap.isConnected) return;
+  wrap.innerHTML = `<select id="${id}" title="${kind === "movie" ? "Movie" : "TV"} quality">${profileOptions(d.profiles, "Library quality", "", kind === "movie" ? "" : "TV: ")}</select>`;
+  const sel = wrap.firstChild;
+  const follow = () => { sel.value = ""; if (tierSel.value !== "hd") pickDefault(sel, ADD_DEFAULT.profile); };
+  follow();
+  if (wrap._follow) tierSel.removeEventListener("change", wrap._follow);  // Streaming tab rebuilds it on Movies ↔ TV
+  tierSel.addEventListener("change", (wrap._follow = follow));
+}
+const qualityPick = (id) => ($("#" + id) || {}).value || undefined;
 // A title's own quality profile (per version); empty = its library's profile from Settings.
 async function qualitySelect(kind, item) {
   const sel = $("#qprof");
@@ -733,7 +749,7 @@ async function renderProvider(pid) {
       <label id="dxmasw" title="Christmas movies from this year on: tagged Christmas on TMDB, a Christmas word in the title, or (Hallmark) premiering in the Countdown to Christmas season"><input type="checkbox" id="dxmas" ${disc.christmas ? "checked" : ""}> Christmas movies (${new Date().getFullYear()} on)</label>
       ${prov.originals ? `<label id="dorigw"><input type="checkbox" id="dorig" ${disc.originals ? "checked" : ""}> ${esc(prov.name)} originals only</label>` : ""}
       <span class="grow"></span>
-      <label>${addLabel()} for <select id="dtier">${tierOptions()}</select></label>
+      <label>${addLabel()} for <select id="dtier">${tierOptions()}</select></label><span id="dqw"></span>
       <select id="dmon" title="TV: which episodes to monitor"><option value="all">All episodes</option><option value="future">Future episodes</option><option value="latest">Latest season</option></select>
       <label class="small"><input type="checkbox" id="dsearch" checked> Search on add</label></div>
     <div class="toolbar selbar"><button class="small" id="dall">Select all</button><button class="small" id="dnone">Clear</button>
@@ -743,7 +759,7 @@ async function renderProvider(pid) {
   $("#dsort").value = disc.sort;
   pickDefault($("#dtier"), ADD_DEFAULT.tier);
   if (all) { disc.kind = "movie"; $("#dsort").style.display = "none"; }
-  const showMon = () => { $("#dmon").style.display = disc.kind === "tv" ? "" : "none"; $("#dxmasw").style.display = disc.kind === "movie" && !all ? "" : "none"; if ($("#dorigw")) $("#dorigw").style.display = disc.kind === "tv" ? "" : "none"; };
+  const showMon = () => { addQualityMenu($("#dqw"), disc.kind, $("#dtier"), "dq"); $("#dmon").style.display = disc.kind === "tv" ? "" : "none"; $("#dxmasw").style.display = disc.kind === "movie" && !all ? "" : "none"; if ($("#dorigw")) $("#dorigw").style.display = disc.kind === "tv" ? "" : "none"; };
   showMon();
   const load = async (reset) => {
     if (reset) { disc.page = 1; $("#dg").innerHTML = `<p class="muted">${all ? "Finding Christmas movies on every service… (the first time takes up to a minute)" : "Loading…"}</p>`; }
@@ -813,7 +829,7 @@ async function discBulkAdd() {
   for (const [n, r] of picks.entries()) {
     prog.textContent = `${isAdmin() ? "Adding" : "Requesting"} ${n + 1} of ${picks.length}: ${r.title}`;
     try {
-      const body = { tmdb_id: r.tmdb_id, tier, search: search && n < NOW, christmas: disc.pid === 0 || !!disc.christmas };
+      const body = { tmdb_id: r.tmdb_id, tier, search: search && n < NOW, christmas: disc.pid === 0 || !!disc.christmas, profile: qualityPick("dq") };
       const item = await (disc.kind === "movie" ? addOrRequest("movie", body) : addOrRequest("tv", { ...body, monitor: $("#dmon").value }));
       r.library_id = item.id || true; disc.sel.delete(r.tmdb_id); done++;
       const card = view.querySelector(`#dg .pick input[data-id="${r.tmdb_id}"]`)?.closest(".card");
@@ -831,8 +847,8 @@ async function discAdd(i, btn) {
   await guard(async () => {
     const tier = $("#dtier").value, search = $("#dsearch").checked;
     const item = disc.kind === "movie"
-      ? await addOrRequest("movie", { tmdb_id: r.tmdb_id, tier, search, christmas: disc.pid === 0 || !!disc.christmas })
-      : await addOrRequest("tv", { tmdb_id: r.tmdb_id, tier, monitor: $("#dmon").value, search });
+      ? await addOrRequest("movie", { tmdb_id: r.tmdb_id, tier, search, christmas: disc.pid === 0 || !!disc.christmas, profile: qualityPick("dq") })
+      : await addOrRequest("tv", { tmdb_id: r.tmdb_id, tier, monitor: $("#dmon").value, search, profile: qualityPick("dq") });
     r.library_id = item.id;
     btn.outerHTML = item.requested ? '<span class="chip warn">Requested</span>' : '<span class="chip ok">Added</span>';
     if (isAdmin()) toast(`Added ${item.title}`);
@@ -889,7 +905,7 @@ async function renderPerson(id) {
     <select id="pps"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="title">A–Z</option></select>
     <label class="small" title="Talk shows, news, award shows and anything they only appear in as themselves"><input type="checkbox" id="ppself"> Hide talk shows &amp; appearances as themselves</label>
     <span class="grow"></span>
-    <label>${addLabel()} for <select id="pptier">${tierOptions()}</select></label>
+    <label>${addLabel()} for <select id="pptier">${tierOptions()}</select></label><span id="ppqm"></span><span id="ppqt"></span>
     <select id="ppmon" title="TV: which episodes to monitor"><option value="all">All episodes</option><option value="future">Future episodes</option><option value="latest">Latest season</option></select>
     <label class="small"><input type="checkbox" id="ppsearch" checked> Search on add</label></div>
   <div class="toolbar selbar"><button class="small" id="ppall">Select all shown</button><button class="small" id="ppnone">Clear</button>
@@ -899,6 +915,7 @@ async function renderPerson(id) {
   <div class="grid" id="ppg"></div>`;
   $("#ppd").value = PP.dept; $("#pps").value = PP.sort; $("#ppself").checked = PP.hideSelf; $("#ppout").checked = PP.released; $("#ppmiss").checked = PP.missing;
   pickDefault($("#pptier"), ADD_DEFAULT.tier);
+  await Promise.all([addQualityMenu($("#ppqm"), "movie", $("#pptier"), "ppqmov"), addQualityMenu($("#ppqt"), "tv", $("#pptier"), "ppqtv")]);
   if ($("#ppbio")) $("#ppbio").onclick = () => $("#ppbio").classList.toggle("clamp");
   $("#ppd").onchange = () => { PP.dept = $("#ppd").value; ppDraw(); };
   $("#pps").onchange = () => { PP.sort = $("#pps").value; ppDraw(); };
@@ -922,7 +939,8 @@ function ppDraw() {
   const n = { all: ppFiltered("all").length, movie: ppFiltered("movie").length, tv: ppFiltered("tv").length };
   $("#ppk").innerHTML = [["all", "All"], ["movie", "Movies"], ["tv", "TV shows"]].map(([k, l]) => `<button data-k="${k}" class="${PP.kind === k ? "active" : ""}">${l} <span class="muted small">${n[k]}</span></button>`).join("");
   $("#ppk").querySelectorAll("button").forEach((b) => (b.onclick = () => { PP.kind = b.dataset.k; ppDraw(); }));
-  $("#ppmon").style.display = PP.kind === "movie" ? "none" : "";
+  $("#ppmon").style.display = $("#ppqt").style.display = PP.kind === "movie" ? "none" : "";
+  $("#ppqm").style.display = PP.kind === "tv" ? "none" : "";
   const sorters = {
     newest: (a, b) => (b.date || "9999").localeCompare(a.date || "9999"), oldest: (a, b) => (a.date || "9999").localeCompare(b.date || "9999"),
     popular: (a, b) => b.popularity - a.popularity, rating: (a, b) => (b.votes >= 20 ? b.rating || 0 : 0) - (a.votes >= 20 ? a.rating || 0 : 0),
@@ -950,7 +968,7 @@ function ppSelCount() {
   b.disabled = !n; b.textContent = `${addLabel()} selected${n ? ` (${n})` : ""}`;
 }
 function ppBody(c, search) {
-  const body = { tmdb_id: c.tmdb_id, tier: $("#pptier").value, search };
+  const body = { tmdb_id: c.tmdb_id, tier: $("#pptier").value, search, profile: qualityPick(c.kind === "movie" ? "ppqmov" : "ppqtv") };
   return c.kind === "movie" ? body : { ...body, monitor: $("#ppmon").value };
 }
 function ppMark(c, item) {

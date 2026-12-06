@@ -125,7 +125,7 @@ moved to local; this file carries the context over.
   `/api/people?q=`, `/api/people/{id}`, `metadata.search_people` / `metadata.person` → `person_credits`): TMDB combined credits, one entry
   per title (acting + crew roles merged), each with library versions / pending request. Opens on the person's known-for department
   (role menu); hides talk/news shows and titles they only appear in as themselves (`self`, `talk`) by default. Add per card or select +
-  bulk add (first 20 searched now, rest by the backlog search). Cast / director / writer / creator names on title pages link here.
+  bulk add (first 20 searched now, rest by the backlog search). People and Streaming/Christmas tabs have a Quality menu (admins, `addQualityMenu`) that follows the library picked: 4K → Remux only 2160p, 1080p → library quality; with 1080p + 4K a resolution-named profile only goes on the matching version (`main._profile_fits`). Cast / director / writer / creator names on title pages link here.
 - **Library import** of existing folders (`app/scanner.py`), **collections/universes**
   (TMDB collections and keywords, `app/collections_.py`), **Streaming tab** (TMDB watch providers),
   **user accounts + requests** with admin approval / per-user auto-approve and 4K permission
@@ -140,7 +140,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 248 tests
+.venv/bin/pytest -q                       # 249 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
