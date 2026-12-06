@@ -121,6 +121,11 @@ moved to local; this file carries the context over.
   `auth.theremin_key`, shown with Copy / New key in Settings → Music via `/api/settings/theremin-key`, cookie-only).
   The key acts as the first admin and only on `/api/music` paths. Keep the music route shapes stable: Theremin uses them.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
+- **People** (2026-12-06, Brendan: "search names and see an entire list of movies and TV shows they've been on"; `#/people`, every user,
+  `/api/people?q=`, `/api/people/{id}`, `metadata.search_people` / `metadata.person` → `person_credits`): TMDB combined credits, one entry
+  per title (acting + crew roles merged), each with library versions / pending request. Opens on the person's known-for department
+  (role menu); hides talk/news shows and titles they only appear in as themselves (`self`, `talk`) by default. Add per card or select +
+  bulk add (first 20 searched now, rest by the backlog search). Cast / director / writer / creator names on title pages link here.
 - **Library import** of existing folders (`app/scanner.py`), **collections/universes**
   (TMDB collections and keywords, `app/collections_.py`), **Streaming tab** (TMDB watch providers),
   **user accounts + requests** with admin approval / per-user auto-approve and 4K permission
@@ -135,7 +140,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 245 tests
+.venv/bin/pytest -q                       # 248 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

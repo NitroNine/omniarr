@@ -214,6 +214,69 @@ async def tv_info(tmdb_id: int) -> dict:
     return await _cached(f"tv:{tmdb_id}:{_region()}", fetch)
 
 
+# ---------------------------------------------------------------- people --
+# People tab (2026-12-06, Brendan: search a director / actor and add anything they've been in).
+SELF_ROLE = re.compile(r"^\s*(self|himself|herself|themselves|themself)\b", re.I)
+TALK_GENRES = {10767, 10763}  # talk, news: an actor's guest spots, not their work
+
+
+async def search_people(term: str) -> list[dict]:
+    data = await _tmdb("/search/person", query=term)
+    out = []
+    for p in data.get("results", [])[:20]:
+        known = [k.get("title") or k.get("name") for k in p.get("known_for") or [] if k.get("title") or k.get("name")]
+        out.append({"id": p["id"], "name": p.get("name"), "department": p.get("known_for_department"),
+                    "photo": TMDB_FACE + p["profile_path"] if p.get("profile_path") else None, "known_for": known[:3]})
+    return out
+
+
+def person_credits(combined: dict | None) -> list[dict]:
+    """TMDB combined_credits -> one entry per title (an actor-director's film once), roles and departments merged."""
+    by: dict[tuple, dict] = {}
+    for part, dept_of in (("cast", lambda c: "Acting"), ("crew", lambda c: c.get("department") or "Crew")):
+        for c in (combined or {}).get(part) or []:
+            kind = c.get("media_type")
+            if kind not in ("movie", "tv") or not c.get("id"):
+                continue
+            date = c.get("release_date") if kind == "movie" else c.get("first_air_date")
+            e = by.setdefault((kind, c["id"]), {
+                "kind": kind, "tmdb_id": c["id"], "title": c.get("title") if kind == "movie" else c.get("name"),
+                "date": date or None, "year": _year(date), "overview": c.get("overview"),
+                "poster": TMDB_IMG + c["poster_path"] if c.get("poster_path") else None,
+                "rating": round(c["vote_average"], 1) if c.get("vote_count") else None,
+                "votes": c.get("vote_count") or 0, "popularity": c.get("popularity") or 0,
+                "talk": kind == "tv" and bool(TALK_GENRES & set(c.get("genre_ids") or [])),
+                "roles": [], "departments": [], "episodes": 0, "_self": [], "_crew": False})
+            role = c.get("character") if part == "cast" else c.get("job")
+            if role and role not in e["roles"]:
+                e["roles"].append(role)
+            dept = dept_of(c)
+            if dept not in e["departments"]:
+                e["departments"].append(dept)
+            if part == "cast":
+                e["_self"].append(bool(SELF_ROLE.match(role or "")))
+                e["episodes"] += c.get("episode_count") or 0
+            else:
+                e["_crew"] = True
+    for e in by.values():
+        # only ever appeared as themselves (talk shows, award shows, documentaries), never worked on it
+        selfs, crew = e.pop("_self"), e.pop("_crew")
+        e["self"] = bool(selfs) and all(selfs) and not crew
+    return list(by.values())
+
+
+async def person(pid: int) -> dict:
+    """A person's page: who they are and every movie and show they acted in or worked on."""
+    async def fetch():
+        p = await _tmdb(f"/person/{pid}", append_to_response="combined_credits,external_ids")
+        return {"id": p["id"], "name": p.get("name"), "biography": p.get("biography") or None,
+                "birthday": p.get("birthday"), "deathday": p.get("deathday"), "place_of_birth": p.get("place_of_birth"),
+                "department": p.get("known_for_department"), "imdb_id": (p.get("external_ids") or {}).get("imdb_id") or p.get("imdb_id"),
+                "photo": TMDB_POSTER + p["profile_path"] if p.get("profile_path") else None,
+                "credits": person_credits(p.get("combined_credits"))}
+    return await _cached(f"person:{pid}", fetch)
+
+
 def _movie_summary(m: dict) -> dict:
     return {
         "tmdb_id": m["id"], "title": m.get("title"), "year": _year(m.get("release_date")),

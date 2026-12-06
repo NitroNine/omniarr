@@ -799,6 +799,32 @@ async def title_info(kind: str, tmdb_id: int, request: Request):
     return info
 
 
+# ------------------------------------------------------------------ people --
+@app.get("/api/people")
+async def people_search(q: str):
+    """People tab: TMDB person search (actors, directors, writers, …)."""
+    if not q.strip():
+        return []
+    return await metadata.search_people(q.strip())
+
+
+@app.get("/api/people/{pid}")
+async def person_page(pid: int, request: Request):
+    """A person and every movie / show they're credited on, each with its library state (and pending requests)."""
+    data = dict(await metadata.person(pid))
+    have = {"movie": {}, "tv": {}}
+    for kind, table in (("movie", "movies"), ("tv", "series")):
+        for r in db.q(f"SELECT id, tmdb_id, tier FROM {table} WHERE tmdb_id IS NOT NULL ORDER BY tier"):
+            have[kind].setdefault(r["tmdb_id"], []).append({"id": r["id"], "tier": r["tier"]})
+    user = _user(request)
+    asked = {(r["kind"], r["target_id"]) for r in db.q(
+        "SELECT kind, target_id FROM requests WHERE status='pending' AND kind IN ('movie','tv') AND IFNULL(source,'tmdb')='tmdb' AND (? OR user_id=?)",
+        (user["role"] == "admin", user["id"]))}
+    data["credits"] = [{**c, "library": have[c["kind"]].get(c["tmdb_id"], []),
+                        "requested": (c["kind"], c["tmdb_id"]) in asked} for c in data["credits"]]
+    return data
+
+
 # --------------------------------------------- discover (streaming services) --
 @app.get("/api/providers")
 async def providers():

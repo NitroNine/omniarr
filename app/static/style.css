@@ -151,6 +151,8 @@ body.logged-out nav, body.logged-out .usermenu { display: none; }
 .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, var(--bg) 0, transparent 70%); opacity: .5; pointer-events: none; }
 .hero > * { position: relative; z-index: 1; }
 .tagline { font-style: italic; color: var(--muted); margin: -4px 0 8px; }
+.bio { white-space: pre-line; cursor: pointer; max-width: 80ch; }
+.bio.clamp { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .chip.trailer { background: #c4302b; color: #fff; text-decoration: none; }
 a.chip { text-decoration: none; }
 .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }

@@ -102,7 +102,7 @@ const tell = (msg) => ask(msg, "OK", null);
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
 
 // ------------------------------------------------------------- router ---
-const routes = { title: renderTitle, requests: (sub) => renderRequests(sub), discover: renderDiscover, collections: renderCollections, hallmark: renderHallmark, christmas: () => renderProvider(0), import: renderImport, movies: renderMovies, series: renderSeries, add: renderAdd, activity: renderActivity, settings: renderSettings, movie: renderMovie, show: renderShow };
+const routes = { title: renderTitle, people: renderPeople, requests: (sub) => renderRequests(sub), discover: renderDiscover, collections: renderCollections, hallmark: renderHallmark, christmas: () => renderProvider(0), import: renderImport, movies: renderMovies, series: renderSeries, add: renderAdd, activity: renderActivity, settings: renderSettings, movie: renderMovie, show: renderShow };
 const ADMIN_PAGES = ["settings", "activity", "import", "music", "wanted", "stats"];
 async function route() {
   let [, name = "movies", arg, ...rest] = location.hash.split("/");
@@ -141,7 +141,7 @@ function langName(c) {
   if (!c) return "";
   try { return new Intl.DisplayNames(["en"], { type: "language" }).of(c) || c; } catch { return c; }
 }
-function people(list) { return (list || []).map((p) => esc(p.name)).join(", "); }
+function people(list) { return (list || []).map((p) => p.id ? `<a href="#/people/${p.id}">${esc(p.name)}</a>` : esc(p.name)).join(", "); }
 // chips under the title: rating, age rating, runtime, genres, outside links
 function infoChips(i) {
   return `<div class="chips">${i.rating ? `<span class="chip" title="${i.votes} votes on TMDB">★ ${i.rating}</span>` : ""}
@@ -172,7 +172,7 @@ function infoBody(i) {
       + (i.number_of_seasons ? `<tr><th>Seasons</th><td>${i.number_of_seasons} <span class="small muted">(${i.number_of_episodes} episodes)</span></td></tr>` : "");
   }
   const facts = (i.kind === "movie" ? [
-    ["Director", people(i.directors)], ["Writers", (i.writers || []).map((w) => `${esc(w.name)} <span class="muted small">${esc(w.role || "")}</span>`).join(", ")],
+    ["Director", people(i.directors)], ["Writers", (i.writers || []).map((w) => `${people([w])} <span class="muted small">${esc(w.role || "")}</span>`).join(", ")],
     ["Studio", (i.studios || []).map(esc).join(", ")], ["Language", esc(langName(i.language))],
     ["Original title", i.original_title && i.original_title !== i.title ? esc(i.original_title) : ""],
     ["Budget", money(i.budget)], ["Box office", money(i.revenue)],
@@ -183,7 +183,7 @@ function infoBody(i) {
   ]).filter((f) => f[1]);
   const stream = (i.streaming || []).length ? `<div class="panel"><h3>Streaming on</h3><div class="stream-logos">${i.streaming.map((s) =>
     `<a href="#/discover/${s.id}" title="${esc(s.name)}">${s.logo ? `<img src="${esc(s.logo)}" alt="${esc(s.name)}">` : esc(s.name)}</a>`).join("")}</div></div>` : "";
-  const cast = (i.cast || []).length ? `<h3>Cast</h3><div class="cast-row">${i.cast.map((c) => `<a class="person" target="_blank" rel="noopener" href="https://www.themoviedb.org/person/${c.id}">
+  const cast = (i.cast || []).length ? `<h3>Cast</h3><div class="cast-row">${i.cast.map((c) => `<a class="person" href="#/people/${c.id}">
     ${c.photo ? `<img loading="lazy" src="${esc(c.photo)}" alt="">` : `<div class="nophoto">${esc((c.name || "?")[0])}</div>`}
     <b>${esc(c.name)}</b><span class="small muted">${esc(c.role || "")}${c.episodes ? ` · ${c.episodes} ep` : ""}</span></a>`).join("")}</div>` : "";
   return `<div class="info-grid"><div class="panel"><h3>${i.kind === "movie" ? "Release dates" : "Air dates"}${i.dates && i.dates.region ? ` <span class="small muted">${esc(i.dates.region)}</span>` : ""}</h3><table class="kv">${dates}</table></div>
@@ -838,6 +838,160 @@ async function discAdd(i, btn) {
     if (isAdmin()) toast(`Added ${item.title}`);
   });
   if (btn.isConnected) { btn.disabled = false; btn.textContent = "+ " + addLabel(); }
+}
+
+// ------------------------------------------------------------- people ---
+// People tab (2026-12-06, Brendan): find an actor / director, see everything they've been in, add any of it.
+const PP = { q: "", results: null, kind: "all", dept: "", sort: "newest", hideSelf: true, released: false, missing: false };
+async function renderPeople(id) {
+  if (id) return renderPerson(+id);
+  view.innerHTML = `<div class="toolbar"><h2 class="grow">People</h2></div>
+    <form class="toolbar" id="ppf"><input id="ppq" class="grow" placeholder="Actor, director, writer…" value="${esc(PP.q)}" autocomplete="off"><button class="primary">Search</button></form>
+    <div class="grid" id="ppg"></div>`;
+  const draw = () => {
+    $("#ppg").innerHTML = PP.results == null ? '<p class="muted">Search for a name to see every movie and show they\'ve been in.</p>'
+      : PP.results.map((p) => `<div class="card" onclick="location.hash='#/people/${p.id}'">${poster(p.photo, p.name)}
+        <div class="meta"><div class="title" title="${esc(p.name)}">${esc(p.name)}</div>
+        ${p.department ? `<div class="chips"><span class="chip">${esc(p.department === "Acting" ? "Actor" : p.department)}</span></div>` : ""}
+        <div class="small muted">${esc(p.known_for.join(", "))}</div></div></div>`).join("") || '<p class="muted">No one found.</p>';
+  };
+  $("#ppf").onsubmit = (e) => {
+    e.preventDefault();
+    PP.q = $("#ppq").value.trim();
+    if (!PP.q) return;
+    $("#ppg").innerHTML = '<p class="muted">Searching…</p>';
+    guard(async () => { PP.results = await api("/people?q=" + encodeURIComponent(PP.q)); draw(); });
+  };
+  draw();
+  $("#ppq").focus();
+}
+const DEPT_LABEL = { Acting: "Acting", Directing: "Directing", Writing: "Writing", Production: "Producing", Creator: "Created", Sound: "Music / sound", Camera: "Camera", Editing: "Editing" };
+async function renderPerson(id) {
+  const p = await api("/people/" + id);
+  PP.person = p; PP.sel = new Set();
+  const today = new Date().toISOString().slice(0, 10);
+  const age = (from, to) => { if (!from) return ""; const a = new Date(to || today), b = new Date(from); return Math.floor((a - b) / 31557600000); };
+  const depts = [...new Set(p.credits.flatMap((c) => c.departments))].sort((a, b) => (a === "Acting" ? -1 : b === "Acting" ? 1 : a.localeCompare(b)));
+  if (PP.personId !== p.id) { PP.personId = p.id; PP.dept = depts.includes(p.department) ? p.department : ""; }  // a new person opens on what they're known for
+  if (!depts.includes(PP.dept)) PP.dept = "";
+  view.innerHTML = `<div class="hero"><div class="detail">${p.photo ? `<img src="${esc(p.photo)}" alt="">` : ""}<div class="info">
+    <h2>${esc(p.name)}</h2>
+    <div class="chips">${p.department ? `<span class="chip">Known for ${esc((DEPT_LABEL[p.department] || p.department).toLowerCase())}</span>` : ""}
+      ${p.birthday ? `<span class="chip">Born ${fmtDate(p.birthday)}${p.deathday ? "" : ` (${age(p.birthday)})`}</span>` : ""}
+      ${p.deathday ? `<span class="chip">Died ${fmtDate(p.deathday)} (${age(p.birthday, p.deathday)})</span>` : ""}
+      ${p.place_of_birth ? `<span class="chip">${esc(p.place_of_birth)}</span>` : ""}
+      <a class="chip" target="_blank" rel="noopener" href="https://www.themoviedb.org/person/${p.id}">TMDB</a>
+      ${p.imdb_id ? `<a class="chip" target="_blank" rel="noopener" href="https://www.imdb.com/name/${esc(p.imdb_id)}">IMDb</a>` : ""}</div>
+    ${p.biography ? `<p class="bio clamp" id="ppbio" title="Click to read more">${esc(p.biography)}</p>` : ""}
+  </div></div></div>
+  <div class="toolbar"><div class="tabs2" style="margin:0" id="ppk"></div>
+    <select id="ppd"><option value="">Every role</option>${depts.map((d) => `<option value="${esc(d)}">${esc(DEPT_LABEL[d] || d)}</option>`).join("")}</select>
+    <select id="pps"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="popular">Most popular</option><option value="rating">Top rated</option><option value="title">A–Z</option></select>
+    <label class="small" title="Talk shows, news, award shows and anything they only appear in as themselves"><input type="checkbox" id="ppself"> Hide talk shows &amp; appearances as themselves</label>
+    <span class="grow"></span>
+    <label>${addLabel()} for <select id="pptier">${tierOptions()}</select></label>
+    <select id="ppmon" title="TV: which episodes to monitor"><option value="all">All episodes</option><option value="future">Future episodes</option><option value="latest">Latest season</option></select>
+    <label class="small"><input type="checkbox" id="ppsearch" checked> Search on add</label></div>
+  <div class="toolbar selbar"><button class="small" id="ppall">Select all shown</button><button class="small" id="ppnone">Clear</button>
+    <label class="small"><input type="checkbox" id="ppout"> Already out only</label>
+    <label class="small"><input type="checkbox" id="ppmiss"> Not in library only</label>
+    <button class="small primary" id="ppbulk" disabled>${addLabel()} selected</button><span class="small muted" id="ppprog"></span><span class="grow"></span><span class="small muted" id="ppcount"></span></div>
+  <div class="grid" id="ppg"></div>`;
+  $("#ppd").value = PP.dept; $("#pps").value = PP.sort; $("#ppself").checked = PP.hideSelf; $("#ppout").checked = PP.released; $("#ppmiss").checked = PP.missing;
+  pickDefault($("#pptier"), ADD_DEFAULT.tier);
+  if ($("#ppbio")) $("#ppbio").onclick = () => $("#ppbio").classList.toggle("clamp");
+  $("#ppd").onchange = () => { PP.dept = $("#ppd").value; ppDraw(); };
+  $("#pps").onchange = () => { PP.sort = $("#pps").value; ppDraw(); };
+  $("#ppself").onchange = () => { PP.hideSelf = $("#ppself").checked; ppDraw(); };
+  $("#ppout").onchange = () => { PP.released = $("#ppout").checked; ppDraw(); };
+  $("#ppmiss").onchange = () => { PP.missing = $("#ppmiss").checked; ppDraw(); };
+  $("#ppall").onclick = () => { PP.shown.filter(ppCanAdd).forEach((c) => PP.sel.add(ppKey(c))); ppDraw(); };
+  $("#ppnone").onclick = () => { PP.sel.clear(); ppDraw(); };
+  $("#ppbulk").onclick = () => guard(ppBulkAdd);
+  ppDraw();
+}
+const ppKey = (c) => c.kind + c.tmdb_id;
+const ppCanAdd = (c) => !c.library.length && !c.requested;
+function ppFiltered(kind) {
+  const today = new Date().toISOString().slice(0, 10);
+  return PP.person.credits.filter((c) => (kind === "all" || c.kind === kind) && (!PP.dept || c.departments.includes(PP.dept))
+    && !(PP.hideSelf && (c.self || c.talk)) && !(PP.released && !(c.date && c.date <= today)) && !(PP.missing && c.library.length));
+}
+function ppDraw() {
+  const today = new Date().toISOString().slice(0, 10);
+  const n = { all: ppFiltered("all").length, movie: ppFiltered("movie").length, tv: ppFiltered("tv").length };
+  $("#ppk").innerHTML = [["all", "All"], ["movie", "Movies"], ["tv", "TV shows"]].map(([k, l]) => `<button data-k="${k}" class="${PP.kind === k ? "active" : ""}">${l} <span class="muted small">${n[k]}</span></button>`).join("");
+  $("#ppk").querySelectorAll("button").forEach((b) => (b.onclick = () => { PP.kind = b.dataset.k; ppDraw(); }));
+  $("#ppmon").style.display = PP.kind === "movie" ? "none" : "";
+  const sorters = {
+    newest: (a, b) => (b.date || "9999").localeCompare(a.date || "9999"), oldest: (a, b) => (a.date || "9999").localeCompare(b.date || "9999"),
+    popular: (a, b) => b.popularity - a.popularity, rating: (a, b) => (b.votes >= 20 ? b.rating || 0 : 0) - (a.votes >= 20 ? a.rating || 0 : 0),
+    title: (a, b) => (a.title || "").localeCompare(b.title || ""),
+  };
+  const list = PP.shown = ppFiltered(PP.kind).sort(sorters[PP.sort]);
+  const role = (c) => {
+    const crew = c.departments.filter((d) => d !== "Acting").length ? c.roles.filter((r) => !c.departments.includes("Acting") || /^(Director|Writer|Screenplay|Producer|Executive Producer|Creator|Novel|Story)$/.test(r)) : [];
+    const acted = c.departments.includes("Acting") ? c.roles.filter((r) => !crew.includes(r)) : [];
+    return [...crew.slice(0, 3), ...acted.slice(0, 2).map((r) => "as " + r)].join(" · ") + (c.episodes ? ` · ${c.episodes} ep` : "");
+  };
+  $("#ppcount").textContent = `${list.length} shown`;
+  $("#ppg").innerHTML = list.map((c, i) => `<div class="card" onclick="location.hash='${titleHref(c.kind, c.tmdb_id)}'" title="${esc(c.overview || "")}">${ppCanAdd(c) ? `<label class="pick" onclick="event.stopPropagation()"><input type="checkbox" ${PP.sel.has(ppKey(c)) ? "checked" : ""} onchange="ppPick(${i}, this.checked)"></label>` : ""}${poster(c.poster, c.title)}
+    <div class="meta"><div class="title" title="${esc(c.title)}">${esc(c.title)}</div>
+    <div class="chips">${PP.kind === "all" ? `<span class="chip">${c.kind === "movie" ? "Movie" : "TV"}</span>` : ""}<span class="chip">${c.year || "TBA"}</span>${c.date > today ? '<span class="chip warn">Upcoming</span>' : ""}${c.rating && c.votes >= 20 ? `<span class="chip">★ ${c.rating.toFixed(1)}</span>` : ""}</div>
+    <div class="small muted" style="margin:2px 0 4px">${esc(role(c))}</div>
+    ${c.library.length ? `<span class="chip ok">In library: ${c.library.map((v) => TIER_LABEL[v.tier] || v.tier).join(", ")}</span>` : c.requested ? '<span class="chip warn">Requested</span>'
+      : `<button class="small primary add-btn" onclick="event.stopPropagation();ppAdd(${i}, this)">+ ${addLabel()}</button>`}</div></div>`).join("") || '<p class="muted">Nothing matches these filters.</p>';
+  ppSelCount();
+}
+function ppPick(i, on) { const c = PP.shown[i]; on ? PP.sel.add(ppKey(c)) : PP.sel.delete(ppKey(c)); ppSelCount(); }
+function ppSelCount() {
+  const n = PP.sel.size, b = $("#ppbulk");
+  if (!b) return;
+  b.disabled = !n; b.textContent = `${addLabel()} selected${n ? ` (${n})` : ""}`;
+}
+function ppBody(c, search) {
+  const body = { tmdb_id: c.tmdb_id, tier: $("#pptier").value, search };
+  return c.kind === "movie" ? body : { ...body, monitor: $("#ppmon").value };
+}
+function ppMark(c, item) {
+  if (item.requested) c.requested = true; else c.library = [{ id: item.id, tier: $("#pptier").value }];
+}
+async function ppAdd(i, btn) {
+  const c = PP.shown[i];
+  btn.disabled = true; btn.textContent = isAdmin() ? "Adding…" : "Requesting…";
+  await guard(async () => {
+    const item = await addOrRequest(c.kind, ppBody(c, $("#ppsearch").checked));
+    ppMark(c, item); PP.sel.delete(ppKey(c)); ppSelCount();
+    btn.closest(".card")?.querySelector(".pick")?.remove();
+    btn.outerHTML = item.requested ? '<span class="chip warn">Requested</span>' : '<span class="chip ok">Added</span>';
+    if (isAdmin()) toast(`Added ${item.title}`);
+  });
+  if (btn.isConnected) { btn.disabled = false; btn.textContent = "+ " + addLabel(); }
+}
+async function ppBulkAdd() {
+  const picks = PP.person.credits.filter((c) => PP.sel.has(ppKey(c)) && ppCanAdd(c));
+  if (!picks.length) return;
+  const search = $("#ppsearch").checked, tier = $("#pptier").value, NOW = 20;
+  const movies = picks.filter((c) => c.kind === "movie").length, shows = picks.length - movies;
+  const what = [movies && `${movies} movie${movies > 1 ? "s" : ""}`, shows && `${shows} show${shows > 1 ? "s" : ""}`].filter(Boolean).join(" and ");
+  const note = !search ? "They won't be searched until you search for them." : picks.length > NOW
+    ? `The first ${NOW} are searched right away; the rest are picked up by the backlog search so your indexer's API limit isn't used up at once. Downloads only start when the download disk has room.`
+    : "Each one is searched right away.";
+  if (!await ask(`${addLabel()} ${what} to the ${tier === "uhd" ? "4K" : tier === "both" ? "1080p and 4K" : "1080p"} library?\n\n${note}`)) return;
+  const bulk = $("#ppbulk"), prog = $("#ppprog");
+  bulk.disabled = true;
+  let done = 0; const failed = [];
+  for (const [n, c] of picks.entries()) {
+    if (!prog.isConnected) break;  // left the page: stop rather than keep adding unseen
+    prog.textContent = `${isAdmin() ? "Adding" : "Requesting"} ${n + 1} of ${picks.length}: ${c.title}`;
+    try { ppMark(c, await addOrRequest(c.kind, ppBody(c, search && n < NOW))); done++; } catch (e) { failed.push(`${c.title}: ${e.message}`); }
+    PP.sel.delete(ppKey(c));
+  }
+  if (!prog.isConnected) return;
+  prog.textContent = "";
+  ppDraw();
+  if (failed.length) tell(`${isAdmin() ? "Added" : "Requested"} ${done} of ${picks.length}. These failed:\n\n${failed.slice(0, 20).join("\n")}${failed.length > 20 ? `\n… and ${failed.length - 20} more` : ""}`);
+  else toast(`${isAdmin() ? "Added" : "Requested"} ${done} title${done === 1 ? "" : "s"}`);
 }
 
 // -------------------------------------------------------- collections ---
