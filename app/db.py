@@ -256,7 +256,8 @@ MIGRATIONS = [
     ("downloads", "audiobook_id", "INTEGER"),
     ("downloads", "torrent_hash", "TEXT"),  # torrents added by hand and linked to a title (torrents.py)
     ("downloads", "music_album_id", "INTEGER"),  # albums downloaded by the built-in deemix (music.py)
-    ("downloads", "music_track_id", "INTEGER"),  # single songs downloaded by the built-in deemix (Deezer track id)
+    ("downloads", "music_track_id", "INTEGER"),
+    ("downloads", "download_secs", "INTEGER"),  # NZBGet's DownloadTimeSec: time spent downloading (History shows it)  # single songs downloaded by the built-in deemix (Deezer track id)
 ]
 
 

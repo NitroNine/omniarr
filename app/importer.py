@@ -361,6 +361,8 @@ async def process_downloads() -> None:
         h = hist.get(nid)
         if not h:
             continue
+        if h.get("DownloadTimeSec") is not None:  # shown in Activity → History beside the time
+            db.ex("UPDATE downloads SET download_secs=? WHERE id=?", (int(h["DownloadTimeSec"]), dl["id"]))
         st = h.get("Status", "")
         if st.startswith("SUCCESS"):
             src = map_path(h.get("FinalDir") or h.get("DestDir") or "")
