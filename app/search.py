@@ -275,8 +275,8 @@ async def missing_search(limit: int = 10) -> None:
         if not library.movie_available(m) or decision.active_download_for("movie", m["id"]):
             continue
         if m["file_path"]:
-            if not db.setting("upgrades_automatic"):
-                continue  # upgrades only on request
+            if not db.setting("upgrades_automatic") and not decision.chain_upgrade(m):
+                continue  # upgrades only on request (a quality-chain file keeps looking for the 4K Remux)
             if library.cutoff_met(decision.profile_for("movie", m["tier"], item=m), m["file_quality"], m["file_score"]):
                 continue
         try:
