@@ -246,6 +246,8 @@ MIGRATIONS = [
     ("movies", "physical_release", "TEXT"),
     ("movies", "last_refresh", "TEXT"),
     ("movies", "christmas", "INTEGER DEFAULT 0"),
+    ("movies", "cinema_release", "TEXT"),  # TMDB theatrical date (release_date is a TV movie's premiere)
+    ("movies", "tv_release", "TEXT"),  # TMDB TV premiere (Hallmark etc.)
     ("movies", "profile", "TEXT"),  # own TRaSH profile; NULL = the library's
     ("series", "profile", "TEXT"),
     ("series", "name_clash", "TEXT"),  # 'remake' | 'original' | '' (another TMDB show has the same name)
