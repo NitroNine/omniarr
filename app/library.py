@@ -181,7 +181,8 @@ async def refresh_movie(movie_id: int) -> None:
         return
     d = await metadata.movie_details(m["tmdb_id"])
     upd = {k: d[k] for k in ("imdb_id", "title", "original_title", "year", "overview", "poster", "runtime",
-                             "release_date", "collection_id", "collection_name", "digital_release", "physical_release")}
+                             "release_date", "collection_id", "collection_name", "digital_release", "physical_release",
+                             "cinema_release", "tv_release")}
     for v in versions("movie", m):  # both versions share the title's metadata
         db.update("movies", v["id"], {**upd, "last_refresh": db.one("SELECT datetime('now') t")["t"]})
 

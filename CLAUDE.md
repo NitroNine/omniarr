@@ -67,7 +67,8 @@ moved to local; this file carries the context over.
   "Search all shown" = `wanted.search_all` in the background: each movie, each (show, season) once; stops on `search.HOLD`.
 - **Calendar** (`#/calendar`, every user, `/api/calendar?start&end`, ≤62 days): episode air dates and movie cinema / digital /
   disc dates for the whole library, one entry per title with each version's state; month grid, a day list on phones; specials off
-  by default (localStorage `omniarr-cal-specials`).
+  by default (localStorage `omniarr-cal-specials`). Movies: "In cinemas" = `movies.cinema_release` (TMDB theatrical; `release_date` is a TV movie's premiere),
+  a digital date equal to `tv_release` shows as "TV premiere" (2026-12-05, Brendan: Hallmark movies showed twice, as cinema + digital).
 - **Stats** (`#/stats`, admin, `app/stats.py`, `/api/stats`): per library (Movies/TV × 1080p/4K) titles, files, size, average per
   movie / per episode and a quality breakdown (a multi-episode file counts once); space on each library folder's disk (same
   filesystem listed once); downloads grabbed / imported / failed in the last 30 days; biggest movies and shows; audiobook and music counts.
@@ -134,7 +135,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 244 tests
+.venv/bin/pytest -q                       # 245 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

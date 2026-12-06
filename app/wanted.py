@@ -178,11 +178,16 @@ def calendar(start: str, end: str) -> list[dict]:
                        "episode": r["episode"], "ep_title": r["ep_title"], "href": f"#/show/{r['series_id']}",
                        "versions": [ver]}
     for m in db.q("SELECT id, tmdb_id, title, year, tier, monitored, file_path, file_quality, release_date, "
-                  "digital_release, physical_release FROM movies WHERE substr(release_date,1,10) BETWEEN ? AND ? "
+                  "cinema_release, tv_release, digital_release, physical_release FROM movies "
+                  "WHERE substr(release_date,1,10) BETWEEN ? AND ? "
                   "OR substr(digital_release,1,10) BETWEEN ? AND ? OR substr(physical_release,1,10) BETWEEN ? AND ?",
                   (a, b, a, b, a, b)):
-        for col, what in (("release_date", "In cinemas"), ("digital_release", "Digital"), ("physical_release", "Disc")):
-            d = (m[col] or "")[:10]
+        dates = {"release_date": _cinema_date(m), "digital_release": m["digital_release"],
+                 "physical_release": m["physical_release"]}
+        tv = bool(m["tv_release"]) and (m["digital_release"] or "")[:10] == m["tv_release"][:10]
+        for col, what in (("release_date", "In cinemas"), ("digital_release", "TV premiere" if tv else "Digital"),
+                          ("physical_release", "Disc")):
+            d = (dates[col] or "")[:10]
             if not d or not (a <= d <= b):
                 continue
             key = ("movie", m["tmdb_id"], col)
@@ -200,6 +205,15 @@ def calendar(start: str, end: str) -> list[dict]:
     out.sort(key=lambda ev: (ev["date"], ev["type"] != "movie", ev["title"] or "", ev.get("season") or 0,
                              ev.get("episode") or 0))
     return out
+
+
+def _cinema_date(m: dict) -> str | None:
+    """A real cinema release only (2026-12-05, Brendan: no Hallmark movie is in cinemas). TMDB's release_date is
+    a TV movie's premiere, so rows read before cinema_release existed only count it when no other date matches it."""
+    if m.get("cinema_release") or m.get("tv_release"):
+        return m.get("cinema_release")
+    rd = (m.get("release_date") or "")[:10]
+    return rd if rd and rd not in ((m.get("digital_release") or "")[:10], (m.get("physical_release") or "")[:10]) else None
 
 
 def _ep_state(r: dict, today: str, dl: dict | None) -> str:

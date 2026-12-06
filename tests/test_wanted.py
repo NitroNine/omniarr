@@ -139,3 +139,15 @@ def test_search_all_runs_each_season_once(env, monkeypatch):
     assert sorted(seen, key=str) == sorted([("movie", heat["id"]), ("tv", show["id"], 1), ("tv", show4k["id"], 1)],
                                            key=str)
     assert not wanted.search_running
+
+
+def test_calendar_tv_movie_once(env):
+    """A Hallmark TV movie: TMDB's release_date is its TV premiere, not a cinema date (2026-12-05, Brendan)."""
+    db.insert("movies", {"tmdb_id": 900, "title": "Snow Globe Town", "year": 2026, "tier": "hd", "monitored": 1,
+                         "release_date": "2026-12-12", "digital_release": "2026-12-12", "tv_release": "2026-12-12"})
+    db.insert("movies", {"tmdb_id": 901, "title": "Old Row", "year": 2026, "tier": "hd", "monitored": 1,  # not re-read yet
+                         "release_date": "2026-12-13", "digital_release": "2026-12-13"})
+    db.insert("movies", {"tmdb_id": 902, "title": "Big Film", "year": 2026, "tier": "hd", "monitored": 1,
+                         "release_date": "2026-12-14", "cinema_release": "2026-12-14", "digital_release": "2027-01-20"})
+    evs = [(e["title"], e["release"]) for e in wanted.calendar("2026-12-10", "2026-12-20")]
+    assert evs == [("Snow Globe Town", "TV premiere"), ("Old Row", "Digital"), ("Big Film", "In cinemas")]

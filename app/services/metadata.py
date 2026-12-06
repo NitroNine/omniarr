@@ -77,6 +77,8 @@ async def movie_details(tmdb_id: int) -> dict:
         "poster": TMDB_IMG + m["poster_path"] if m.get("poster_path") else None,
         "runtime": m.get("runtime") or 0, "release_date": m.get("release_date"),
         "digital_release": home_date(dates), "physical_release": dates["physical"],
+        # TMDB's release_date is a TV movie's premiere: keep the real cinema date and the TV premiere apart
+        "cinema_release": dates["theatrical"], "tv_release": dates["tv"],
     }
 
 
