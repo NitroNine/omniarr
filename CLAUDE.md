@@ -61,6 +61,11 @@ moved to local; this file carries the context over.
   Cutoff unmet "Search all", and `library.wanted_episodes` only lists below-goal episodes then. The importer's
   keep-the-better-file check uses `decision.worse_quality` (profile groups, same as the search; WEBDL = WEBRip) and
   blocklists a release it refuses (`importer._block_kept`) so it can't be grabbed daily again.
+- **Quality chain** (2026-12-06, Brendan: "look for each quality until it finds it"): a 4K movie on Remux only 2160p
+  (own profile or `profile_movies_uhd`, `decision.chain_applies`) whose search finds no acceptable 4K Remux takes the first
+  of `decision.QUALITY_CHAIN` with an acceptable release: 4K Bluray → 4K WEB → 1080p Remux → 1080p Bluray → 1080p WEB, each
+  judged by its TRaSH profile (`_step_profile`), only if better than the file there; searches only (not RSS / backup-indexer
+  check). Such a file (below Remux by quality, `chain_upgrade`) is upgraded automatically (RSS + backlog) despite `upgrades_automatic` off.
 - **Wanted** (`#/wanted`, admin, `app/wanted.py`, `/api/wanted/{missing|cutoff}`): Missing = monitored movies out at home
   (`library.movie_available`) / aired monitored episodes with no file; Cutoff unmet = files where `library.cutoff_met` is false
   (column says whether the quality or the TRaSH score goal is short). Paged server-side (50), filters kind / library / title.
@@ -140,7 +145,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 249 tests
+.venv/bin/pytest -q                       # 253 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

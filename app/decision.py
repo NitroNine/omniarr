@@ -35,6 +35,7 @@ class Decision:
     episode_ids: list[int] = field(default_factory=list)
     dual_reason: str | None = None  # rejected as dual audio: allowed when nothing English-only is acceptable
     fallback: bool = False  # accepted only because nothing passed TRaSH's score minimum (see _allow_low_score)
+    step: int = 0  # quality chain: 0 = the movie's own profile, 1.. = QUALITY_CHAIN[step-1] (see _quality_chain)
 
     def other_reasons(self) -> list[str]:
         return [r for r in self.reasons if r != self.dual_reason]
@@ -44,7 +45,7 @@ class Decision:
         self.reasons.append(why)
 
     def sort_key(self):
-        return (self.fallback, self.rank if self.rank is not None else 999, -self.score,
+        return (self.fallback, self.step, self.rank if self.rank is not None else 999, -self.score,
                 -(self.parsed.revision), -(self.release.size or 0))
 
     def to_dict(self) -> dict:
@@ -271,28 +272,108 @@ def _title_matches(parsed_name: str, *titles: str | None) -> bool:
 
 
 # ----------------------------------------------------------------- movies --
+# Quality chain (2026-12-06, Brendan: "look for each quality until it finds it"): a 4K movie on Remux only 2160p
+# whose search finds no acceptable 4K Remux takes the first of these that has an acceptable release, each judged
+# by TRaSH's profile for that quality (its scores and size limits). Such a movie's file is below Remux, so it is
+# upgraded automatically (RSS + the daily search) until the Remux arrives, whatever `upgrades_automatic` says.
+CHAIN_PROFILE = "remux-only-2160p"
+QUALITY_CHAIN = [("Bluray-2160p", "uhd-bluray-web"), ("WEB 2160p", "uhd-bluray-web"), ("Remux-1080p", "remux-only-1080p"),
+                 ("Bluray-1080p", "hd-bluray-web"), ("WEB 1080p", "hd-bluray-web")]
+CHAIN_LABEL = {"Bluray-2160p": "4K Bluray", "WEB 2160p": "4K WEB", "Remux-1080p": "1080p Remux",
+               "Bluray-1080p": "1080p Bluray", "WEB 1080p": "1080p WEB"}
+
+
+def chain_applies(movie: dict) -> bool:
+    if movie.get("tier") != "uhd":
+        return False
+    return (movie.get("profile") or db.setting("profile_movies_uhd")) == CHAIN_PROFILE
+
+
+def chain_upgrade(movie: dict) -> bool:
+    """A Remux-only 4K movie holding a lower file (a quality-chain grab): keep upgrading it automatically."""
+    if not (chain_applies(movie) and movie.get("file_quality")):
+        return False
+    p = profile_for("movie", "uhd", item=movie)  # quality only: a Remux below TRaSH's score goal isn't a chain file
+    have, goal = quality_order(movie["file_quality"], p), quality_order(p.cutoff, p)
+    return have is not None and goal is not None and have > goal
+
+
+def _step_profile(quality: str, key: str) -> trash.Profile | None:
+    import copy
+    st = trash.ensure_loaded()
+    if key not in st.profiles[trash._app("movie")]:
+        return None
+    p = st.build_profile("movie", key, db.setting("trash_score_set") or "default")
+    p.items = copy.deepcopy(p.items)
+    for it in p.items:
+        it["allowed"] = it["name"] == quality
+    if not any(it["allowed"] for it in p.items):
+        return None
+    p.cutoff = quality
+    return p
+
+
+def _movie_checks(d: Decision, movie: dict, profile: trash.Profile) -> None:
+    p, rel = d.parsed, d.release
+    if p.season is not None and p.episodes:
+        d.reject("Looks like a TV episode")
+    if not _title_matches(p.clean_name, movie["title"], movie.get("original_title")) and not (
+            rel.imdb_id and movie.get("imdb_id") and rel.imdb_id.lstrip("t") == movie["imdb_id"].lstrip("t")):
+        d.reject(f"Title mismatch ('{p.clean_name}')")
+    if p.year and movie.get("year") and abs(p.year - movie["year"]) > 1:
+        d.reject(f"Year mismatch ({p.year})")
+    _size_ok(d, profile, movie.get("runtime") or 0)
+
+
+def _quality_chain(movie: dict, releases: list[Release], out: list[Decision], main: trash.Profile) -> None:
+    """No acceptable 4K Remux: accept releases of the first lower quality in QUALITY_CHAIN that has any, and only
+    ones better than the file already there."""
+    cur = quality_order(movie.get("file_quality"))
+    if movie.get("file_quality") and not (main.upgrade_allowed and db.setting("upgrades_enabled")):
+        return
+    for n, (quality, key) in enumerate(QUALITY_CHAIN, 1):
+        prof = _step_profile(quality, key)
+        if not prof:
+            continue
+        g = quality_order(quality, prof)
+        if cur is not None and g is not None and g >= cur:
+            return  # the file is already this good: nothing lower is worth grabbing
+        found = {}
+        for i, rel in enumerate(releases):
+            d = evaluate(rel, "movie", prof)
+            _movie_checks(d, movie, prof)
+            if d.accepted:
+                d.step = n
+                d.reasons = [f"No 4K Remux found: {CHAIN_LABEL[quality]} is the best available"]
+                found[i] = d
+        if found:
+            for i, d in found.items():
+                out[i] = d
+            return
+
+
 def decide_movie(movie: dict, releases: list[Release], dual_fallback: bool = True) -> list[Decision]:
     """dual_fallback: a dual-audio release may be grabbed when nothing English-only is acceptable (searches;
-    RSS only sees a few releases, so it waits for English-only ones)."""
-    profile = profile_for("movie", movie["tier"], item=movie)
-    out = []
-    for rel in releases:
-        d = evaluate(rel, "movie", profile)
-        p = d.parsed
-        if p.season is not None and p.episodes:
-            d.reject("Looks like a TV episode")
-        if not _title_matches(p.clean_name, movie["title"], movie.get("original_title")) and not (
-                rel.imdb_id and movie.get("imdb_id") and rel.imdb_id.lstrip("t") == movie["imdb_id"].lstrip("t")):
-            d.reject(f"Title mismatch ('{p.clean_name}')")
-        if p.year and movie.get("year") and abs(p.year - movie["year"]) > 1:
-            d.reject(f"Year mismatch ({p.year})")
-        _size_ok(d, profile, movie.get("runtime") or 0)
-        _upgrade_check(d, profile, movie.get("file_quality"), movie.get("file_score"))
-        out.append(d)
-    if dual_fallback and not any(d.accepted for d in out):
-        _allow_dual(out)
-    if dual_fallback and not any(d.accepted for d in out):
-        _allow_low_score(out)
+    RSS only sees a few releases, so it waits for English-only ones). The quality chain is also searches only."""
+    chain = chain_applies(movie)
+    token = UPGRADE_REQUESTED.set(True) if chain and chain_upgrade(movie) else None
+    try:
+        profile = profile_for("movie", movie["tier"], item=movie)
+        out = []
+        for rel in releases:
+            d = evaluate(rel, "movie", profile)
+            _movie_checks(d, movie, profile)
+            _upgrade_check(d, profile, movie.get("file_quality"), movie.get("file_score"))
+            out.append(d)
+        if dual_fallback and chain and not any(d.accepted for d in out):
+            _quality_chain(movie, releases, out, profile)
+        if dual_fallback and not any(d.accepted for d in out):
+            _allow_dual(out)
+        if dual_fallback and not any(d.accepted for d in out):
+            _allow_low_score(out)
+    finally:
+        if token is not None:
+            UPGRADE_REQUESTED.reset(token)
     return sorted(out, key=lambda x: (not x.accepted, x.sort_key()))
 
 
