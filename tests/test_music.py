@@ -785,3 +785,18 @@ def test_genre_api(client, env, monkeypatch):
     r = client.put("/api/music/album/104/genre", json={"genre": "Rock & Roll"})
     assert r.status_code == 200 and r.json()["uses"] == "Rock & Roll"
     assert db.one("SELECT genre FROM music_albums WHERE deezer_id=104")["genre"] == "Rock & Roll"
+
+
+def test_genre_by_folder(client, env):
+    flac, _ = _roots(env)
+    art = flac / "Q" / "The Queers"
+    for alb, songs in (("Grow Up", ["01- Love Love Love", "02- Junk Freak"]), ("Move Back Home", ["01- Ursula Finally Has Tits"])):
+        (art / alb).mkdir(parents=True)
+        for n in songs:
+            _flac(art / alb / f"{n}.flac", 100, 10_000_000)
+    r = client.put("/api/music/folder/genre", json={"path": str(art / "Grow Up"), "genre": "Pop Punk"})
+    assert r.status_code == 200 and r.json() == {"kind": "album", "genre": "Pop Punk", "albums": 1, "tagged": 2}
+    r = client.put("/api/music/folder/genre", json={"path": str(art), "genre": "Punk Rock"}).json()
+    assert r["kind"] == "artist" and r["tagged"] == 3 and _genre(art / "Grow Up" / "02- Junk Freak.flac") == ["Punk Rock"]
+    for bad in (str(flac), str(flac / "Q"), "/etc", str(art / "nope")):  # never a whole library / letter / outside
+        assert client.put("/api/music/folder/genre", json={"path": bad, "genre": "x"}).status_code == 400

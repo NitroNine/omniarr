@@ -770,6 +770,83 @@ async def set_artist_genre(deezer_id: int, genre) -> dict:
     return {"genre": g, "albums": albums, "tagged": n}
 
 
+def _genre_dir(path: str) -> str | None:
+    """'album' for <lib>/[Letter/]Artist/Album(/...), 'artist' for <lib>/[Letter/]Artist, else None (a music folder
+    or a letter folder: never retag a whole library by mistake)."""
+    real = os.path.realpath(path)
+    if not os.path.isdir(real):
+        return None
+    for lib in library_folders():
+        rel = os.path.relpath(real, os.path.realpath(lib))
+        if rel == "." or rel.startswith(".."):
+            continue
+        parts = rel.split(os.sep)
+        need = 3 if (len(parts[0]) == 1 or parts[0] in ("#", "0-9")) else 2
+        return "album" if len(parts) >= need else "artist" if len(parts) == need - 1 else None
+    return None
+
+
+async def set_folder_genre(path: str, genre) -> dict:
+    """Genre tag by folder, for albums Omniarr never downloaded (Theremin's long-press): an album folder is retagged
+    whole; an artist folder = each album folder in it, except ones whose Omniarr album has a genre of its own.
+    Omniarr rows for those folders get the genre too, so later downloads into them keep it."""
+    kind = _genre_dir(path)
+    if not kind:
+        raise ValueError("Not an album or artist folder in the music folder")
+    path = os.path.realpath(path)
+    g = _clean_genre(genre)
+    if kind == "album":
+        for r in db.q("SELECT id FROM music_albums WHERE folder=?", (path,)):
+            db.update("music_albums", r["id"], {"genre": g})
+        n = await asyncio.to_thread(write_genre, path, g) if g else 0
+        albums, folders = (1 if n else 0), [path]
+    else:
+        for r in db.q("SELECT id, name FROM music_artists"):
+            if artist_dir(r["name"]) == path:
+                db.update("music_artists", r["id"], {"genre": g})
+        own = {r["folder"] for r in db.q("SELECT folder FROM music_albums WHERE genre IS NOT NULL AND folder IS NOT NULL")}
+        n = albums = 0
+        folders = []
+        for sub in sorted(os.listdir(path)) if g else []:
+            d = os.path.join(path, sub)
+            if not os.path.isdir(d) or d in own:
+                continue
+            k = await asyncio.to_thread(write_genre, d, g)
+            if k:
+                n += k
+                albums += 1
+                folders.append(d)
+        k = await asyncio.to_thread(lambda: write_genre_flat(path, g)) if g else 0  # loose songs in the artist folder
+        n += k
+    if n:
+        db.log(f"Music: genre of {path} set to {g} ({n} files)")
+        from .services import mediaserver
+        mediaserver.scan_soon(folders)
+    return {"kind": kind, "genre": g, "albums": albums, "tagged": n}
+
+
+def write_genre_flat(folder: str, genre: str) -> int:
+    """write_genre for the files directly in a folder, not its subfolders."""
+    import mutagen
+    n = 0
+    for f in os.listdir(folder):
+        p = os.path.join(folder, f)
+        if not (os.path.isfile(p) and f.lower().endswith(AUDIO)):
+            continue
+        try:
+            t = mutagen.File(p, easy=True)
+            if t is None or list(t.get("genre") or []) == [genre]:
+                continue
+            if t.tags is None:
+                t.add_tags()
+            t["genre"] = [genre]
+            t.save()
+            n += 1
+        except Exception:  # noqa: BLE001
+            continue
+    return n
+
+
 def remove_artist(artist_id: int) -> None:
     for d in db.q("SELECT d.id FROM downloads d JOIN music_albums a ON a.id=d.music_album_id "
                   "WHERE a.artist_id=? AND d.status IN ('queued','downloading')", (artist_id,)):

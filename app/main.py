@@ -1587,6 +1587,20 @@ async def music_album_genre(deezer_id: int, body: GenreIn):
         _music_err(e)
 
 
+class FolderGenreIn(BaseModel):
+    path: str
+    genre: str | None = None
+
+
+@app.put("/api/music/folder/genre")
+async def music_folder_genre(body: FolderGenreIn):
+    """Genre tag by folder (album or artist folder in the music folder), for albums Omniarr didn't download."""
+    try:
+        return await music.set_folder_genre(body.path, body.genre)
+    except Exception as e:  # noqa: BLE001
+        _music_err(e)
+
+
 @app.put("/api/music/artist/{deezer_id}/genre")
 async def music_artist_genre(deezer_id: int, body: GenreIn):
     """The band's genre tag: its albums without their own are retagged now, and new downloads get it."""
