@@ -174,6 +174,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # /data/music … that exists. music_types: Deezer record types grabbed for followed artists.
     "deezer_arl": "",
     "music_quality": "flac",
+    "music_mp3_fallback": False,  # tracks with no FLAC on Deezer: MP3 320 instead of skipped
     "music_types": "album,ep",
     "root_music": "",
     # Media server told to scan a title's folder after each import (services/mediaserver.py): silo | jellyfin |
