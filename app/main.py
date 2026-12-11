@@ -366,6 +366,7 @@ async def put_settings(values: dict):
     values = {k: v for k, v in values.items() if not (k in SECRET_KEYS and v == "********") and not k.startswith("_")
               and k != "theremin_key"}  # only made by POST /api/settings/theremin-key
     old_xmas = db.setting("christmas_folder") or ""
+    mp3_was = bool(db.setting("music_mp3_fallback"))
     if "christmas_folder" in values:
         v = (values["christmas_folder"] or "").strip()
         if v.startswith("/") and os.path.normpath(v) == os.path.normpath(db.setting("root_movies") or ""):
@@ -375,6 +376,11 @@ async def put_settings(values: dict):
         r = await asyncio.to_thread(library.relocate_christmas, old_xmas, values["christmas_folder"] or "")
         if r["errors"]:
             db.log("Some Christmas movies weren't moved: " + "; ".join(r["errors"][:5]), "warn")
+    if values.get("music_mp3_fallback") and not mp3_was:  # turned on: fill the gaps of albums short of FLAC tracks
+        n = music.fill_with_mp3()
+        if n:
+            db.log(f"Music: MP3 320 fallback on: {n} album(s) short of FLAC tracks will be tried again")
+            asyncio.create_task(_job("music", music.process))
     asyncio.create_task(_job("downloader", downloader.ensure))
     asyncio.create_task(_job("torrent", qbt.ensure))
     return get_settings()

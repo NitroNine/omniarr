@@ -663,3 +663,47 @@ def test_same_title_albums_of_two_bands(env, monkeypatch):
     r = asyncio.run(music.remove_albums([aid[150]], delete_files=True))
     assert r["deleted"] == 1 and not folder.exists()
     assert db.one("SELECT folder FROM music_albums WHERE id=?", (aid[151],))["folder"] is None
+
+
+def test_mp3_320_fallback_fills_the_gaps(env, monkeypatch):
+    """Setting music_mp3_fallback: tracks with no FLAC come down in a second pass as MP3 320 (never 128)."""
+    flac, _ = _roots(env)
+    _fake(monkeypatch, ALBUMS)
+    db.save_settings({"deezer_arl": "secret-arl", "music_mp3_fallback": True})
+    monkeypatch.setattr(deemix, "available", lambda: None)
+    calls = []
+
+    async def fake_download(url, dest, quality, on_progress, key="", artist_folder=True):
+        calls.append(quality)
+        d = os.path.join(dest, "The Zutons", "Tired of Hanging Around (Deluxe)")
+        os.makedirs(d, exist_ok=True)
+        if quality == "flac":
+            for i in (1, 2):
+                open(os.path.join(d, f"0{i}- Track.flac"), "wb").close()
+            return ["The Zutons - Track 3 :: Track not found at desired bitrate and no alternative found!"]
+        open(os.path.join(d, "03- Track.mp3"), "wb").close()
+        return []
+    monkeypatch.setattr(deemix, "download", fake_download)
+    asyncio.run(music.add_album(102))
+
+    async def run():
+        await music.process()
+        await music._task
+    asyncio.run(run())
+    a = db.one("SELECT * FROM music_albums WHERE deezer_id=102")
+    assert calls == ["flac", "320"]
+    assert a["folder"] and a["message"] == "1 track in MP3 320 (no FLAC on Deezer)"
+    assert db.one("SELECT status FROM downloads")["status"] == "imported"
+    assert deemix.settings_for("flac")["overwriteFile"] == "e" and not deemix.settings_for("flac")["fallbackBitrate"]
+
+
+def test_mp3_fallback_off_and_turning_it_on_retries(env, monkeypatch):
+    _roots(env)
+    _fake(monkeypatch, ALBUMS)
+    a, _dl = _run_album(monkeypatch, 2, ["The Zutons - Track 3 :: Track not found at desired bitrate and no alternative found!"])
+    assert a["message"] == "1 track not in FLAC on Deezer"  # off: FLAC only, as before
+    asyncio.run(music.add_album(104, download=False))
+    db.update("music_albums", db.one("SELECT id FROM music_albums WHERE deezer_id=104")["id"],
+              {"message": "Not in FLAC on Deezer", "wanted": 0, "folder": None})
+    assert music.fill_with_mp3() == 2
+    assert music.next_album() is not None

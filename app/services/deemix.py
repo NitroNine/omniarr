@@ -57,7 +57,9 @@ def settings_for(quality: str, artist_folder: bool = True, song: bool = False) -
         "maxBitrate": QUALITY.get(quality, 9),
         "fallbackBitrate": False,  # a FLAC library shouldn't quietly fill up with MP3s
         "fallbackSearch": False,
-        "overwriteFile": "n",  # a retry only fetches the tracks that are missing
+        # a retry only fetches the tracks that are missing, in any format ("e": 05- Song.mp3 counts for 05- Song.flac),
+        # so the MP3 320 pass after a FLAC one (music.mp3_fallback) only fills the gaps
+        "overwriteFile": "e",
         "saveArtwork": True, "coverImageTemplate": "cover", "saveArtworkArtist": True, "artistImageTemplate": "folder",
         "embeddedArtworkSize": 1200, "localArtworkSize": 1200, "localArtworkFormat": "jpg",
         "albumVariousArtists": True, "removeDuplicateArtists": True,

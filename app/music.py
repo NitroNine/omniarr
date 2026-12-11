@@ -33,6 +33,23 @@ def root() -> str:
     return next((g for g in ROOT_GUESSES if os.path.isdir(g)), ROOT_GUESSES[0])
 
 
+def mp3_fallback(quality: str) -> bool:
+    """Setting `music_mp3_fallback` (2026-12-10, Brendan): tracks Deezer has no FLAC of come down as MP3 320 instead of
+    being skipped (only 320: never 128). Off by default: the library stays FLAC-only."""
+    return quality == "flac" and bool(db.setting("music_mp3_fallback"))
+
+
+def fill_with_mp3() -> int:
+    """The setting was just turned on: try again the albums that were short of FLAC tracks. Albums with no FLAC at all
+    are wanted again; complete-but-short ones are re-run too (deemix only fetches the missing tracks). Returns how many."""
+    rows = db.q("SELECT id, folder FROM music_albums WHERE NOT IFNULL(ignored, 0) AND ("
+                "(folder IS NULL AND message = 'Not in FLAC on Deezer') OR "
+                "(folder IS NOT NULL AND message LIKE '%not in FLAC on Deezer%'))")
+    for r in rows:
+        db.update("music_albums", r["id"], {"wanted": 1, "folder": None, "last_try": None, "message": None})
+    return len(rows)
+
+
 def wanted_types() -> set[str]:
     return {t.strip().lower() for t in (db.setting("music_types") or "album,ep").split(",") if t.strip()}
 
@@ -277,6 +294,10 @@ def _tidy(folder: str, done: bool) -> None:
             shutil.rmtree(folder, ignore_errors=True)
     except OSError:
         pass
+
+
+def count_ext(folder: str, ext: str) -> int:
+    return sum(1 for _d, _s, fs in os.walk(folder) for f in fs if f.lower().endswith(ext)) if folder else 0
 
 
 def count_audio(folder: str) -> int:
@@ -830,10 +851,21 @@ def _restore_songs(held: str, orig: str, a: dict, dl_id: int) -> None:
 
 async def _run_album(dl_id: int, a: dict, quality: str, dest: str, existing: str | None, progress) -> None:
     try:
-        errors = await deemix.download(f"https://www.deezer.com/album/{a['deezer_id']}", dest, quality, progress,
-                                       key=str(dl_id), artist_folder=not existing)
+        url = f"https://www.deezer.com/album/{a['deezer_id']}"
+        errors = await deemix.download(url, dest, quality, progress, key=str(dl_id), artist_folder=not existing)
         if (db.one("SELECT status FROM downloads WHERE id=?", (dl_id,)) or {}).get("status") == "removed":
             return  # cancelled
+        mp3 = 0
+        if mp3_fallback(quality) and any(deemix.unavailable(e) for e in errors):
+            # the tracks with no FLAC, as MP3 320; deemix skips every track already there in any format
+            gaps = sum(1 for e in errors if deemix.unavailable(e))
+            db.ex("UPDATE downloads SET message=?, updated=datetime('now') WHERE id=?",
+                  (f"{gaps} track{'s' if gaps != 1 else ''} not in FLAC: getting MP3 320", dl_id))
+            errors = [e for e in errors if not deemix.unavailable(e)] + await deemix.download(
+                url, dest, "320", progress, key=str(dl_id), artist_folder=not existing)
+            if (db.one("SELECT status FROM downloads WHERE id=?", (dl_id,)) or {}).get("status") == "removed":
+                return
+            mp3 = -1  # counted below, once the folder is known
         expected = a.get("tracks")
         if not expected:
             try:
@@ -856,10 +888,19 @@ async def _run_album(dl_id: int, a: dict, quality: str, dest: str, existing: str
         missing = sum(1 for e in errors if deemix.unavailable(e))  # tracks Deezer doesn't have at this quality
         others = [e for e in errors if not deemix.unavailable(e)]
         label = deemix.LABEL.get(quality, quality)
+        if mp3 and not (folder and folder.startswith(root())):
+            label = f"{label} or MP3 320"
+        elif mp3:
+            mp3 = await asyncio.to_thread(count_ext, folder, ".mp3")
+            if missing:
+                label = f"{label} or MP3 320"
+        mp3 = max(mp3, 0)
         complete = (got + missing >= expected) if expected else not others
         if folder and folder.startswith(root()) and got and complete:
             await asyncio.to_thread(_tidy, folder, True)
-            note = f"{missing} track{'s' if missing != 1 else ''} not in {label} on Deezer" if missing else None
+            notes = ([f"{mp3} track{'s' if mp3 != 1 else ''} in MP3 320 (no FLAC on Deezer)"] if mp3 else []) + \
+                ([f"{missing} track{'s' if missing != 1 else ''} not in {label} on Deezer"] if missing else [])
+            note = "; ".join(notes) or None
             db.update("music_albums", a["id"], {"folder": folder, "message": note})
             db.ex("UPDATE downloads SET status='imported', progress=100, dest_dir=?, message=?, updated=datetime('now') WHERE id=?",
                   (folder, f"{got} tracks" + (f" ({note})" if note else ""), dl_id))
@@ -981,6 +1022,12 @@ async def _run_song(dl_id: int, track_id: int, quality: str) -> None:
             return  # cancelled
         files = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower().endswith(AUDIO)]
         files = [f for f in files if not (f.lower().endswith(".flac") and flac_cut_off(f))]
+        if not files and mp3_fallback(quality) and errors and all(deemix.unavailable(e) for e in errors):
+            label = "FLAC or MP3 320"
+            await asyncio.to_thread(shutil.rmtree, stage, True)
+            errors = await deemix.download(f"https://www.deezer.com/track/{track_id}", stage, "320", progress,
+                                           key=str(dl_id), artist_folder=False, song=True)
+            files = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower().endswith(AUDIO)]
         if not files:
             if errors and all(deemix.unavailable(e) for e in errors):
                 finish("failed", f"Not in {label} on Deezer")
