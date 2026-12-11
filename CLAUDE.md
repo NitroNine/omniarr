@@ -129,6 +129,9 @@ moved to local; this file carries the context over.
   (tick + Remove selected) or the album window's Remove album → `music.remove_albums` sets `music_albums.ignored`
   (not wanted, hidden, listed under Removed with Restore; skipped by Follow, Download all missing, `next_album`), optionally
   deleting the album folder (`delete_album_files`: only <lib>/[Letter/]Artist/Album, never a folder another kept album uses).
+  Same-title albums of two same-name bands land in one folder (Fuckface's "Fuckface" 1997 / 2013, 2026-12-10): a download
+  into a folder another album row has counts only its own songs (`album_titles` ∩ `songs_in`); removing deletes only the
+  removed album's songs (not the kept one's) and the folder once empty; a removed album's folder is never linked to another row.
   Follow doesn't grab a new release whose Deezer `genre_id` only removed albums have (`other_band`). Downloading it by hand undoes it.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
 - **People** (2026-12-06, Brendan: "search names and see an entire list of movies and TV shows they've been on"; `#/people`, every user,
@@ -150,7 +153,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 256 tests
+.venv/bin/pytest -q                       # 257 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

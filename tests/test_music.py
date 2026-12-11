@@ -582,7 +582,7 @@ def test_remove_albums_of_another_band(env, monkeypatch):
     aid = {a["deezer_id"]: a["album_id"] for a in st["albums"]}
     assert {a["deezer_id"]: a["state"] for a in st["albums"]}[120] == "have"
 
-    r = music.remove_albums([aid[120]], delete_files=True)
+    r = asyncio.run(music.remove_albums([aid[120]], delete_files=True))
     assert r == {"removed": 1, "deleted": 1, "kept": []}
     assert not other.exists() and (flac / "Z").exists()  # artist folder emptied → gone, letter folder kept
     st = music.artist_state(1)
@@ -622,5 +622,44 @@ def test_remove_keeps_folder_shared_with_kept_album(env, monkeypatch):
                         {"deezer_id": 141, "title": "Greatest Hits", "record_type": "album", "release_date": "1990-01-01", "explicit": False, "tracks": 1}])
     st = asyncio.run(music.add_artist(10, "none"))
     other = next(a for a in st["albums"] if a["deezer_id"] == 141)
-    r = music.remove_albums([other["album_id"]], delete_files=True)
+    r = asyncio.run(music.remove_albums([other["album_id"]], delete_files=True))
     assert r["deleted"] == 0 and r["kept"] == [str(own)] and own.exists()
+
+
+def test_same_title_albums_of_two_bands(env, monkeypatch):
+    """Fuckface's "Fuckface" (2013, 16 songs) and the other Fuckface's "Fuckface" (1997, none in FLAC) share a folder:
+    the 1997 one must not count the 2013 songs as its own, and removing the 2013 one deletes them."""
+    flac, _ = _roots(env)
+    songs = {150: ["Transmuter", "Blood River", "Why Don'tcha Do Me Right?"], 151: ["One to Zero", "Non-Entity"]}
+    albums = [{"deezer_id": 150, "title": "Fuckface", "record_type": "album", "release_date": "2013-02-17", "explicit": False, "tracks": 3},
+              {"deezer_id": 151, "title": "Fuckface", "record_type": "album", "release_date": "1997-03-24", "explicit": False, "tracks": 2}]
+    _fake(monkeypatch, albums)
+
+    async def album(aid):
+        a = next(x for x in albums if x["deezer_id"] == aid)
+        return {**a, "artist_id": 10, "artist": "The Zutons", "cover": None,
+                "track_list": [{"id": i, "n": i, "title": t} for i, t in enumerate(songs[aid], 1)]}
+    monkeypatch.setattr(deezer, "album", album)
+    st = asyncio.run(music.add_artist(10, "none"))
+    aid = {a["deezer_id"]: a["album_id"] for a in st["albums"]}
+    folder = flac / "Z" / "The Zutons" / "Fuckface"
+    folder.mkdir(parents=True)
+    for i, t in enumerate(["Transmuter", "Blood River", "Why Don'tcha Do Me Right"], 1):
+        (folder / f"{i:02d}- {t}.flac").write_bytes(b"x")
+    (folder / "cover.jpg").write_bytes(b"x")
+    db.update("music_albums", aid[150], {"folder": str(folder)})
+
+    async def dl(url, dest, quality, progress, key=None, artist_folder=True):  # nothing at this quality
+        return ["One to Zero :: Track not found at desired bitrate and no alternative found!", "Non-Entity :: Track not found at desired bitrate and no alternative found!"]
+    monkeypatch.setattr(deemix, "download", dl)
+    a = db.one("SELECT a.*, ar.name artist FROM music_albums a JOIN music_artists ar ON ar.id=a.artist_id WHERE a.id=?", (aid[151],))
+    dl_id = db.insert("downloads", {"kind": "music", "music_album_id": aid[151], "release_title": "x", "status": "downloading"})
+    monkeypatch.setattr(music, "only_songs", lambda f: False)
+    asyncio.run(music._run_album(dl_id, a, "flac", str(flac / "Z"), str(flac / "Z" / "The Zutons"), lambda p: None))
+    row = db.one("SELECT * FROM music_albums WHERE id=?", (aid[151],))
+    assert row["folder"] is None and row["message"] == "Not in FLAC on Deezer"  # not "downloaded" off the 2013 songs
+
+    db.update("music_albums", aid[151], {"folder": str(folder)})  # as an older Omniarr linked it
+    r = asyncio.run(music.remove_albums([aid[150]], delete_files=True))
+    assert r["deleted"] == 1 and not folder.exists()
+    assert db.one("SELECT folder FROM music_albums WHERE id=?", (aid[151],))["folder"] is None

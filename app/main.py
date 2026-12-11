@@ -1645,7 +1645,7 @@ async def music_remove_albums(body: AlbumsRemoveIn):
                 _music_err(e)
             row = {"id": row["id"]}
         ids.append(row["id"])
-    return await asyncio.to_thread(music.remove_albums, ids, body.delete_files)
+    return await music.remove_albums(ids, body.delete_files)
 
 
 @app.post("/api/music/albums/{album_id}/restore")
