@@ -352,7 +352,9 @@ def _save_album(a: dict, artist_row: dict, wanted: bool = False) -> dict:
                "cover": a.get("cover") or row["cover"], "explicit": int(bool(a.get("explicit")))}
         if a.get("tracks"):
             upd["tracks"] = a["tracks"]
-        if folder and not row["folder"]:
+        if a.get("genre_id"):
+            upd["genre_id"] = a["genre_id"]
+        if folder and not row["folder"] and not row.get("ignored"):
             upd["folder"] = folder
         db.update("music_albums", row["id"], upd)
         return db.one("SELECT * FROM music_albums WHERE id=?", (row["id"],))
@@ -360,7 +362,7 @@ def _save_album(a: dict, artist_row: dict, wanted: bool = False) -> dict:
         "deezer_id": a["deezer_id"], "artist_id": artist_row["id"], "title": a["title"],
         "record_type": a.get("record_type") or "album", "release_date": a.get("release_date"),
         "explicit": int(bool(a.get("explicit"))), "cover": a.get("cover"), "tracks": a.get("tracks"),
-        "wanted": int(wanted and not folder), "folder": folder})
+        "genre_id": a.get("genre_id"), "wanted": int(wanted and not folder), "folder": folder})
     return db.one("SELECT * FROM music_albums WHERE id=?", (aid,))
 
 
@@ -400,7 +402,7 @@ async def _ensure_artist(deezer_id: int, monitored: bool | None = None) -> dict:
 def missing_editions(artist_id: int) -> list[dict]:
     """The albums "download all missing" would want: one edition per title of the wanted types, none of whose
     editions is in the library or already wanted."""
-    rows = db.q("SELECT * FROM music_albums WHERE artist_id=?", (artist_id,))
+    rows = db.q("SELECT * FROM music_albums WHERE artist_id=? AND NOT IFNULL(ignored, 0)", (artist_id,))
     types = wanted_types()
     covered = {(r["record_type"], base(r["title"])) for r in rows if r["folder"] or r["wanted"] or r["message"]}
     todo = [{**r, "explicit": bool(r["explicit"])} for r in rows
@@ -447,12 +449,16 @@ async def refresh_artist(artist_id: int) -> list[str]:
         dup = (a.get("record_type"), base(a["title"])) in have_titles  # another edition of something known
         row = _save_album(a, art)
         if art["monitored"] and not dup and a.get("record_type") in types and not row["folder"] and not is_live(a["title"]):
+            if other_band(row):
+                db.log(f"Music: {art['name']} - {a['title']} not downloaded: same genre as albums you removed "
+                       "(another artist with this name?). Download it by hand if it's theirs.")
+                continue
             db.update("music_albums", row["id"], {"wanted": 1})
             new_titles.append(a["title"])
     for a in fresh:  # the other editions, not wanted
         if not db.one("SELECT 1 FROM music_albums WHERE deezer_id=?", (a["deezer_id"],)):
             _save_album(a, art)
-    for r in db.q("SELECT * FROM music_albums WHERE artist_id=? AND folder IS NULL", (artist_id,)):
+    for r in db.q("SELECT * FROM music_albums WHERE artist_id=? AND folder IS NULL AND NOT IFNULL(ignored, 0)", (artist_id,)):
         f = find_album(art["name"], r["title"])
         if f and not only_songs(f):
             db.update("music_albums", r["id"], {"folder": f})
@@ -476,13 +482,96 @@ async def add_album(deezer_id: int, download: bool = True) -> dict:
     a = await deezer.album(deezer_id)
     art = await _ensure_artist(a["artist_id"])
     row = _save_album(a, art)
-    if download and not row["folder"]:
-        db.update("music_albums", row["id"], {"wanted": 1, "last_try": None, "message": None})
+    if download:
+        db.update("music_albums", row["id"], {"ignored": 0})
+        if not row["folder"]:
+            db.update("music_albums", row["id"], {"wanted": 1, "last_try": None, "message": None})
     return album_state(row["id"])
 
 
 def set_album(album_id: int, wanted: bool) -> dict:
-    db.update("music_albums", album_id, {"wanted": int(wanted), "last_try": None, "message": None})
+    db.update("music_albums", album_id, {"wanted": int(wanted), "last_try": None, "message": None,
+                                         **({"ignored": 0} if wanted else {})})
+    return album_state(album_id)
+
+
+# ------------------------------------------- albums that aren't this artist's --
+# Deezer files every artist with the same name under one artist page, so a band's page can hold another band's
+# albums. Removing one (`ignored`) keeps it off the page and out of Follow / Download all missing for good; its
+# files can be deleted with it. Downloading it by hand again undoes that.
+
+def other_band(row: dict) -> bool:
+    """A new release in a genre that only the artist's removed albums have (likely the other band's)."""
+    g = row.get("genre_id")
+    if not g or g <= 0:
+        return False
+    rows = db.q("SELECT genre_id, ignored FROM music_albums WHERE artist_id=? AND genre_id > 0 AND id != ?",
+                (row["artist_id"], row["id"]))
+    return any(r["ignored"] and r["genre_id"] == g for r in rows) and not any(
+        not r["ignored"] and r["genre_id"] == g for r in rows)
+
+
+def _album_dir_ok(path: str) -> bool:
+    """Only an album folder inside a music folder may be deleted: <lib>/<Letter>/<Artist>/<Album> or
+    <lib>/<Artist>/<Album>, never a music folder, a letter folder or an artist folder."""
+    real = os.path.realpath(path)
+    for lib in library_folders():
+        rel = os.path.relpath(real, os.path.realpath(lib))
+        if rel == "." or rel.startswith(".."):
+            continue
+        parts = rel.split(os.sep)
+        need = 3 if (len(parts[0]) == 1 or parts[0] in ("#", "0-9")) else 2
+        return len(parts) >= need and os.path.isdir(real)
+    return False
+
+
+def delete_album_files(path: str) -> bool:
+    if not path or not _album_dir_ok(path):
+        return False
+    shutil.rmtree(path)
+    parent = os.path.dirname(path)
+    try:
+        if not os.listdir(parent):  # the artist folder held only this album
+            os.rmdir(parent)
+    except OSError:
+        pass
+    forget_index()
+    from .services import mediaserver
+    mediaserver.scan_soon([], [path])
+    return True
+
+
+def remove_albums(album_ids: list[int], delete_files: bool = False) -> dict:
+    """Remove albums for good: not wanted, never grabbed by Follow / Download all missing; files deleted if asked."""
+    removed = deleted = 0
+    kept: list[str] = []
+    for aid in album_ids:
+        r = db.one("SELECT a.*, ar.name artist FROM music_albums a JOIN music_artists ar ON ar.id=a.artist_id "
+                   "WHERE a.id=?", (aid,))
+        if not r:
+            continue
+        for d in db.q("SELECT id FROM downloads WHERE music_album_id=? AND status IN ('queued','downloading')", (aid,)):
+            cancel(d["id"])
+        upd = {"ignored": 1, "wanted": 0, "message": None, "last_try": None}
+        folder = r["folder"]
+        shared = folder and db.one("SELECT 1 FROM music_albums WHERE folder=? AND id != ? AND NOT IFNULL(ignored, 0) "
+                                   "AND id NOT IN (%s)" % ",".join("?" * len(album_ids)), (folder, aid, *album_ids))
+        if delete_files and folder and shared:
+            kept.append(folder)  # the same folder is another album's (same title): leave it
+        elif delete_files and folder and not only_songs(folder):
+            if delete_album_files(folder):
+                deleted += 1
+                upd["folder"] = None
+            else:
+                kept.append(folder)
+        db.update("music_albums", aid, upd)
+        removed += 1
+        db.log(f"Music: removed {r['artist']} - {r['title']}" + (" and its files" if upd.get("folder", 1) is None else ""))
+    return {"removed": removed, "deleted": deleted, "kept": kept}
+
+
+def restore_album(album_id: int) -> dict:
+    db.update("music_albums", album_id, {"ignored": 0})
     return album_state(album_id)
 
 
@@ -502,6 +591,8 @@ def _active() -> dict[int, dict]:
 
 
 def _state(row: dict | None, active: dict[int, dict], artist: str, title: str) -> dict:
+    if row and row.get("ignored"):
+        return {"state": "removed", "album_id": row["id"]}
     if row:
         d = active.get(row["id"])
         if d:
@@ -533,7 +624,7 @@ def recent_releases(days: int = 90) -> list[dict]:
     """Albums and EPs of your artists released in the last `days` days or coming out, newest first."""
     rows = db.q("""SELECT a.*, ar.name artist, ar.deezer_id artist_deezer_id FROM music_albums a
         JOIN music_artists ar ON ar.id=a.artist_id
-        WHERE a.release_date >= date('now', ?) AND a.record_type IN ('album','ep')
+        WHERE a.release_date >= date('now', ?) AND a.record_type IN ('album','ep') AND NOT IFNULL(a.ignored, 0)
         ORDER BY a.release_date DESC LIMIT 60""", (f"-{days} days",))
     active = _active()
     return [{"deezer_id": r["deezer_id"], "title": r["title"], "cover": r["cover"], "release_date": r["release_date"],
@@ -542,7 +633,7 @@ def recent_releases(days: int = 90) -> list[dict]:
 
 
 def artists() -> list[dict]:
-    return db.q("""SELECT ar.*, (SELECT COUNT(*) FROM music_albums a WHERE a.artist_id=ar.id AND a.folder IS NOT NULL) have,
+    return db.q("""SELECT ar.*, (SELECT COUNT(*) FROM music_albums a WHERE a.artist_id=ar.id AND a.folder IS NOT NULL AND NOT IFNULL(a.ignored, 0)) have,
         (SELECT COUNT(*) FROM music_albums a WHERE a.artist_id=ar.id AND a.folder IS NULL AND a.wanted=1) wanted
         FROM music_artists ar ORDER BY ar.name COLLATE NOCASE""")
 
@@ -554,11 +645,13 @@ def artist_state(artist_id: int) -> dict:
     active = _active()
     albums = db.q("SELECT * FROM music_albums WHERE artist_id=? ORDER BY release_date DESC", (artist_id,))
     out = []
-    for r in albums:
+    gone = [{"album_id": r["id"], "deezer_id": r["deezer_id"], "title": r["title"], "release_date": r["release_date"],
+             "record_type": r["record_type"]} for r in albums if r["ignored"]]
+    for r in (r for r in albums if not r["ignored"]):
         out.append({"deezer_id": r["deezer_id"], "title": r["title"], "cover": r["cover"], "release_date": r["release_date"],
                     "record_type": r["record_type"], "explicit": bool(r["explicit"]), "tracks": r["tracks"],
                     "artist": art["name"], "artist_id": art["deezer_id"], **_state(r, active, art["name"], r["title"])})
-    return {"artist": art, "albums": out}
+    return {"artist": art, "albums": out, "removed": gone}
 
 
 def album_state(album_id: int) -> dict:
@@ -577,7 +670,7 @@ async def artist_page(deezer_id: int) -> dict:
             await refresh_artist(row["id"])
         st = artist_state(row["id"])
         return {"artist": {**(await deezer.artist(deezer_id)), **{k: row[k] for k in ("id", "monitored")}},
-                "tracked": True, "albums": st["albums"], "missing": len(missing_editions(row["id"]))}
+                "tracked": True, "albums": st["albums"], "removed": st["removed"], "missing": len(missing_editions(row["id"]))}
     art = await deezer.artist(deezer_id)
     albums = annotate(await deezer.artist_albums(deezer_id))
     albums.sort(key=lambda a: a.get("release_date") or "", reverse=True)
@@ -595,7 +688,7 @@ def cancel(download_id: int) -> None:
 
 def next_album() -> dict | None:
     return db.one("""SELECT a.*, ar.name artist FROM music_albums a JOIN music_artists ar ON ar.id=a.artist_id
-        WHERE a.wanted=1 AND a.folder IS NULL AND (a.release_date IS NULL OR a.release_date <= date('now', 'localtime'))
+        WHERE a.wanted=1 AND a.folder IS NULL AND NOT IFNULL(a.ignored, 0) AND (a.release_date IS NULL OR a.release_date <= date('now', 'localtime'))
           AND (a.last_try IS NULL OR a.last_try < datetime('now', ?))
         ORDER BY a.last_try IS NOT NULL, a.added, a.id LIMIT 1""", (f"-{RETRY_HOURS} hours",))
 

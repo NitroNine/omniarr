@@ -254,3 +254,5 @@ table.kv tr:last-child th, table.kv tr:last-child td { border-bottom: 0; }
 .sbt > span.high { background: var(--warn); }
 .sbt > span.full { background: var(--bad); }
 .sdisk + .sdisk { margin-top: 14px; }
+.mu-removed { margin-top: 24px; }
+.mu-removed summary { cursor: pointer; }
