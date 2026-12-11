@@ -1482,18 +1482,20 @@ routes.audiobooks = renderAudiobooks;
 
 // ----------------------------------------------------------------- music ---
 // Deezer catalog → follow artists / pick albums → the built-in deemix downloads them into the music folder.
-const MU = { term: "", results: null, disc: null };
+const MU = { term: "", results: null, disc: null, pick: null };  // pick: albums ticked for removal on an artist page
 const MU_TYPES = { album: "Albums", ep: "EPs", single: "Singles", compile: "Compilations" };
 function muChip(a) {
   if (a.state === "downloading") return `<span class="chip warn">Downloading ${Math.round(a.progress || 0)}%</span>`;
+  if (a.state === "removed") return '<span class="chip" title="Removed: never downloaded again unless you download it by hand">Removed</span>';
   if (a.state === "have") return `<span class="chip ok"${a.message ? ` title="${esc(a.message)}"` : ""}>In library</span>`;
   if (a.state === "unavailable") return `<span class="chip" title="${esc(a.message)}. Download it to try again">${esc(a.message)}</span>`;
   if (a.state === "wanted") return a.upcoming ? `<span class="chip">Out ${esc(a.release_date)}</span>` : `<span class="chip bad" title="${esc(a.message || "Waiting for its turn")}">${a.message ? "Retrying" : "Wanted"}</span>`;
   return "";
 }
-function muAlbumCard(a, ref) {
+function muAlbumCard(a, ref, pick) {
   const year = (a.release_date || "").slice(0, 4);
-  return `<div class="card" onclick="muAlbum(${ref})" title="${esc(a.title)}">${poster(a.cover, a.title)}
+  const box = pick != null ? `<label class="pick" onclick="event.stopPropagation()"><input type="checkbox" ${MU.pick.has(pick) ? "checked" : ""} onchange="muPick(${pick}, this.checked)"></label>` : "";
+  return `<div class="card" onclick="${pick != null ? `muPickCard(${pick}, this)` : `muAlbum(${ref})`}" title="${esc(a.title)}">${box}${poster(a.cover, a.title)}
     <div class="meta"><div class="title">${esc(a.title)}</div><div class="small muted ellipsis">${esc(a.artist || "")}</div>
     <div class="chips">${a.record_type && a.record_type !== "album" ? `<span class="chip">${esc(MU_TYPES[a.record_type] ? MU_TYPES[a.record_type].replace(/s$/, "") : a.record_type)}</span>` : ""}${year ? `<span class="chip">${year}</span>` : ""}${muChip(a)}</div></div></div>`;
 }
@@ -1550,9 +1552,12 @@ function drawMuResults() {
       <td class="small muted">${muSecs(s.duration)}</td><td class="nowrap">${muSongCell(s.state, s.progress, s.deezer_id)}</td></tr>`).join("")}</table></div>` : ""}
     ${!r.artists.length && !r.albums.length && !(r.songs || []).length ? '<p class="muted">Nothing found on Deezer.</p>' : ""}`;
 }
-async function renderMusicArtist(deezerId) {
+async function renderMusicArtist(deezerId, keepPick) {
   const d = await api("/music/artist/" + deezerId);
   window._mua = d;
+  if (!keepPick || MU.pickArtist !== deezerId) MU.pick = null;
+  MU.pickArtist = deezerId;
+  const picking = !!MU.pick;
   const a = d.artist;
   const groups = Object.keys(MU_TYPES).map((t) => [t, d.albums.map((x, i) => [x, i]).filter(([x]) => (x.record_type || "album") === t)]).filter(([, l]) => l.length);
   const missing = d.missing || 0;  // one edition per title of the wanted types (Settings → Music)
@@ -1563,8 +1568,19 @@ async function renderMusicArtist(deezerId) {
           ${missing ? `<button id="muall">Download all missing (${missing})</button>` : ""}<button class="danger small" id="murm">Remove from Omniarr</button></div>`
         : `<div class="toolbar"><select id="mumon"><option value="new">Follow: download new releases</option><option value="all">Download all missing albums + new releases</option><option value="none">Just add (download nothing yet)</option></select>
           <button class="primary" id="muadd">${addLabel()} artist</button></div>`}
-      <p class="small muted">Albums already in your music folders show as In library. Click an album to download it on its own.</p></div></div>
-    ${groups.map(([t, l]) => `<h3>${MU_TYPES[t]} <span class="muted small">(${l.length})</span></h3><div class="grid books">${l.map(([x, i]) => muAlbumCard(x, `window._mua.albums[${i}]`)).join("")}</div>`).join("") || '<p class="muted">Deezer lists no albums for this artist.</p>'}`;
+      <p class="small muted">Albums already in your music folders show as In library. Click an album to download it on its own.</p>
+      <div class="toolbar">${picking ? `<button class="danger" id="murmsel" disabled>Remove selected</button><button id="mupickoff">Cancel</button>
+          <span class="small muted">Tick the albums that aren't by ${esc(a.name)}.</span>`
+        : d.albums.length ? `<button class="small" id="mupickon" title="Deezer puts artists with the same name on one page. Remove the albums that aren't theirs: they're never downloaded again.">Remove albums…</button>` : ""}</div></div></div>
+    ${groups.map(([t, l]) => `<h3>${MU_TYPES[t]} <span class="muted small">(${l.length})</span></h3><div class="grid books">${l.map(([x, i]) => muAlbumCard(x, `window._mua.albums[${i}]`, picking ? i : null)).join("")}</div>`).join("") || '<p class="muted">Deezer lists no albums for this artist.</p>'}
+    ${(d.removed || []).length ? `<details class="mu-removed"><summary><h3 style="display:inline">Removed <span class="muted small">(${d.removed.length})</span></h3></summary>
+      <p class="small muted">Not downloaded by Follow or Download all missing. Restore one to see it again.</p>
+      <div class="table-wrap"><table>${d.removed.map((x) => `<tr><td>${esc(x.title)}</td><td class="small muted">${esc(MU_TYPES[x.record_type] ? MU_TYPES[x.record_type].replace(/s$/, "") : x.record_type || "")}</td><td class="small muted">${esc((x.release_date || "").slice(0, 4))}</td><td class="nowrap"><button class="small" onclick="muRestore(${x.album_id})">Restore</button></td></tr>`).join("")}</table></div></details>` : ""}`;
+  if (picking) {
+    $("#mupickoff").onclick = () => { MU.pick = null; renderMusicArtist(deezerId); };
+    $("#murmsel").onclick = () => muRemove(d.albums.filter((x, i) => MU.pick.has(i)), () => { MU.pick = null; renderMusicArtist(deezerId); });
+    muPickCount();
+  } else if ($("#mupickon")) $("#mupickon").onclick = () => { MU.pick = new Set(); renderMusicArtist(deezerId, true); };
   if (d.tracked) {
     $("#mufollow").onchange = (e) => guard(async () => { await api("/music/artists/" + a.id, { method: "PUT", body: { monitored: e.target.checked } }); toast(e.target.checked ? "Following — new releases download by themselves" : "Not following"); });
     if ($("#muall")) $("#muall").onclick = () => guard(async () => { $("#muall").disabled = true; await api("/music/artists/" + a.id, { method: "PUT", body: { want_all: true } }); toast("Downloading the missing albums, one at a time"); renderMusicArtist(deezerId); });
@@ -1572,7 +1588,30 @@ async function renderMusicArtist(deezerId) {
   } else {
     $("#muadd").onclick = () => guard(async () => { $("#muadd").disabled = true; await api("/music/artists", { method: "POST", body: { deezer_id: deezerId, monitor: $("#mumon").value } }); toast(`Added ${a.name}`); renderMusicArtist(deezerId); });
   }
-  if (d.albums.some((x) => x.state === "downloading" || (x.state === "wanted" && !x.upcoming))) setTimeout(() => { if (location.hash === `#/music/artist/${deezerId}` && $("#modal").classList.contains("hidden")) renderMusicArtist(deezerId); }, 10000);
+  if (d.albums.some((x) => x.state === "downloading" || (x.state === "wanted" && !x.upcoming))) setTimeout(() => { if (location.hash === `#/music/artist/${deezerId}` && $("#modal").classList.contains("hidden") && !MU.pick) renderMusicArtist(deezerId); }, 10000);
+}
+function muPick(i, on) { on ? MU.pick.add(i) : MU.pick.delete(i); muPickCount(); }
+function muPickCard(i, card) { const box = card.querySelector(".pick input"); box.checked = !box.checked; muPick(i, box.checked); }
+function muPickCount() {
+  const b = $("#murmsel"), n = MU.pick ? MU.pick.size : 0;
+  if (b) { b.disabled = !n; b.textContent = `Remove selected${n ? ` (${n})` : ""}`; }
+}
+// remove albums for good (another band with the same name): asks, then whether to delete the files of the ones you have
+async function muRemove(list, done) {
+  if (!list.length) return;
+  const have = list.filter((x) => x.state === "have").length;
+  const what = list.length === 1 ? `"${list[0].title}"` : `${list.length} albums`;
+  if (!await ask(`Remove ${what}? ${list.length === 1 ? "It" : "They"} won't be downloaded again (Follow and Download all missing skip ${list.length === 1 ? "it" : "them"}).`, "Remove")) return;
+  const files = have ? await ask(`${have === 1 && list.length === 1 ? "It's" : `${have} of them ${have === 1 ? "is" : "are"}`} in your music folder. Delete ${have === 1 ? "its" : "their"} files too?`, "Delete files", "Keep files") : false;
+  await guard(async () => {
+    const r = await api("/music/albums/remove", { method: "POST", body: { deezer_ids: list.map((x) => x.deezer_id), delete_files: files } });
+    toast(`Removed ${r.removed} album${r.removed === 1 ? "" : "s"}${r.deleted ? `, deleted the files of ${r.deleted}` : ""}${r.kept.length ? ` (${r.kept.length} folder${r.kept.length === 1 ? "" : "s"} kept: another album uses it, or it's outside the music folder)` : ""}`);
+    MU.disc = null;
+    done();
+  });
+}
+async function muRestore(albumId) {
+  await guard(async () => { await api(`/music/albums/${albumId}/restore`, { method: "POST" }); toast("Restored"); route(); });
 }
 function muSecs(s) { return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : ""; }
 // one song: in the library, waiting/downloading, or a button to download just this song
@@ -1603,12 +1642,12 @@ async function muAlbum(a) {
   const btn = d.state === "have" ? `<span class="chip ok">In library</span><div class="small muted">${esc(d.folder || "")}${d.message ? ` · ${esc(d.message)}` : ""}</div>`
     : d.state === "downloading" ? muChip(d)
     : d.state === "wanted" ? `${muChip(d)} <button onclick="muWant(${d.album_id}, false)">Don't download</button>`
-    : `${d.state === "unavailable" ? `${muChip(d)} ` : ""}${got ? `<span class="chip">${got} of ${d.track_list.length} songs in library</span> ` : ""}<button class="primary" onclick="muGet(${d.deezer_id}, this)">${d.state === "unavailable" ? "Try again" : got ? "Download the rest" : "Download album"}</button>`;
+    : `${d.state === "unavailable" || d.state === "removed" ? `${muChip(d)} ` : ""}${got ? `<span class="chip">${got} of ${d.track_list.length} songs in library</span> ` : ""}<button class="primary" onclick="muGet(${d.deezer_id}, this)">${d.state === "unavailable" ? "Try again" : d.state === "removed" ? "Download anyway" : got ? "Download the rest" : "Download album"}</button>`;
   modal(`<div class="toolbar"><h2 class="grow">${esc(d.title)}</h2><button onclick="closeModal()">Close</button></div>
     <div class="abbook">${d.cover_big || d.cover ? `<img src="${esc(d.cover_big || d.cover)}" alt="">` : ""}<div>
       <p><a href="#/music/artist/${d.artist_id}" onclick="closeModal()">${esc(d.artist || "")}</a></p>
       <p class="small muted">${esc([MU_TYPES[d.record_type] ? MU_TYPES[d.record_type].replace(/s$/, "") : d.record_type, d.release_date, d.label, d.genres.join(", "), `${d.tracks} tracks`, d.explicit ? "Explicit" : ""].filter(Boolean).join(" · "))}</p>
-      <div class="add-ctrls">${btn}</div></div></div>
+      <div class="add-ctrls">${btn}${d.state === "removed" ? "" : ` <button class="small danger" title="Not by this artist (Deezer mixes up artists with the same name): never download it" onclick="muRemove([window._mualb], () => { closeModal(); route(); })">Remove album</button>`}</div></div></div>
     <div class="table-wrap"><table>${d.track_list.map((t) => `<tr><td class="small muted">${multi ? t.disc + "-" : ""}${t.n}</td><td>${esc(t.title)}</td><td class="small muted">${secs(t.duration)}</td><td class="nowrap">${d.state === "have" && t.state !== "downloading" && t.state !== "queued" ? (t.state === "have" ? '<span class="small muted">✓</span>' : muSongCell("", 0, t.id)) : d.state === "downloading" || d.state === "wanted" ? "" : muSongCell(t.state, t.progress, t.id)}</td></tr>`).join("")}</table></div>`);
 }
 async function muGet(deezerId, btn) {

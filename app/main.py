@@ -1627,6 +1627,34 @@ async def music_add_song(body: SongIn):
     return r
 
 
+class AlbumsRemoveIn(BaseModel):
+    deezer_ids: list[int]
+    delete_files: bool = False
+
+
+@app.post("/api/music/albums/remove")
+async def music_remove_albums(body: AlbumsRemoveIn):
+    """Albums that aren't this artist's (Deezer mixes same-name artists): never downloaded again, files deleted if asked."""
+    ids = []
+    for did in body.deezer_ids[:500]:
+        row = db.one("SELECT id FROM music_albums WHERE deezer_id=?", (did,))
+        if not row:  # an artist not in Omniarr yet: keep the album on record so it stays removed
+            try:
+                row = await music.add_album(did, download=False)
+            except Exception as e:  # noqa: BLE001
+                _music_err(e)
+            row = {"id": row["id"]}
+        ids.append(row["id"])
+    return await asyncio.to_thread(music.remove_albums, ids, body.delete_files)
+
+
+@app.post("/api/music/albums/{album_id}/restore")
+def music_restore_album(album_id: int):
+    if not db.one("SELECT 1 FROM music_albums WHERE id=?", (album_id,)):
+        raise HTTPException(404)
+    return music.restore_album(album_id)
+
+
 @app.put("/api/music/albums/{album_id}")
 async def music_edit_album(album_id: int, body: dict):
     if not db.one("SELECT 1 FROM music_albums WHERE id=?", (album_id,)):

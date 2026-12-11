@@ -257,7 +257,9 @@ MIGRATIONS = [
     ("downloads", "torrent_hash", "TEXT"),  # torrents added by hand and linked to a title (torrents.py)
     ("downloads", "music_album_id", "INTEGER"),  # albums downloaded by the built-in deemix (music.py)
     ("downloads", "music_track_id", "INTEGER"),
-    ("downloads", "download_secs", "INTEGER"),  # NZBGet's DownloadTimeSec: time spent downloading (History shows it)  # single songs downloaded by the built-in deemix (Deezer track id)
+    ("downloads", "download_secs", "INTEGER"),
+    ("music_albums", "ignored", "INTEGER DEFAULT 0"),  # removed by hand (e.g. another band with the same name): never wanted again
+    ("music_albums", "genre_id", "INTEGER"),  # Deezer genre: a new release in the genre of removed albums isn't auto-grabbed  # NZBGet's DownloadTimeSec: time spent downloading (History shows it)  # single songs downloaded by the built-in deemix (Deezer track id)
 ]
 
 

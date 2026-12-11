@@ -125,6 +125,11 @@ moved to local; this file carries the context over.
   calls `/api/music/*` with header `X-Omniarr-Key` = setting `theremin_key` (secret, made on first need by
   `auth.theremin_key`, shown with Copy / New key in Settings → Music via `/api/settings/theremin-key`, cookie-only).
   The key acts as the first admin and only on `/api/music` paths. Keep the music route shapes stable: Theremin uses them.
+  **Removed albums** (2026-12-10, Brendan: Deezer puts same-name bands on one artist page): artist page "Remove albums…"
+  (tick + Remove selected) or the album window's Remove album → `music.remove_albums` sets `music_albums.ignored`
+  (not wanted, hidden, listed under Removed with Restore; skipped by Follow, Download all missing, `next_album`), optionally
+  deleting the album folder (`delete_album_files`: only <lib>/[Letter/]Artist/Album, never a folder another kept album uses).
+  Follow doesn't grab a new release whose Deezer `genre_id` only removed albums have (`other_band`). Downloading it by hand undoes it.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
 - **People** (2026-12-06, Brendan: "search names and see an entire list of movies and TV shows they've been on"; `#/people`, every user,
   `/api/people?q=`, `/api/people/{id}`, `metadata.search_people` / `metadata.person` → `person_credits`): TMDB combined credits, one entry
@@ -145,7 +150,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 253 tests
+.venv/bin/pytest -q                       # 256 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

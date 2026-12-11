@@ -58,7 +58,7 @@ def _album(a: dict, artist: dict | None = None) -> dict:
     return {"deezer_id": a["id"], "title": a.get("title"), "cover": a.get("cover_medium") or a.get("cover"),
             "cover_big": a.get("cover_xl") or a.get("cover_big"), "release_date": a.get("release_date") or None,
             "record_type": a.get("record_type") or "album", "explicit": bool(a.get("explicit_lyrics")),
-            "tracks": a.get("nb_tracks"), "artist_id": art.get("id"), "artist": art.get("name")}
+            "tracks": a.get("nb_tracks"), "genre_id": a.get("genre_id"), "artist_id": art.get("id"), "artist": art.get("name")}
 
 
 async def search_artists(term: str, limit: int = 12) -> list[dict]:

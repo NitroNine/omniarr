@@ -564,3 +564,63 @@ def test_song_api(client, env, monkeypatch):
     music.forget_index()
     tl = client.get("/api/music/album/201").json()["track_list"]
     assert [t["state"] for t in tl] == ["have", "", ""]
+
+
+def test_remove_albums_of_another_band(env, monkeypatch):
+    """Deezer mixes same-name artists: removed albums are never wanted again, their files can go, a new release in
+    the removed albums' genre isn't grabbed by Follow."""
+    flac, _ = _roots(env)
+    albums = [{**a, "genre_id": 152} for a in ALBUMS[1:4]] + \
+             [{"deezer_id": 120, "title": "Gospel Hour", "record_type": "album", "release_date": "1999-01-01",
+               "explicit": False, "tracks": 2, "genre_id": 7}]
+    other = flac / "Z" / "The Zutons" / "Gospel Hour"  # the other band's album, already downloaded
+    other.mkdir(parents=True)
+    (other / "01- Amen.flac").write_bytes(b"x")
+    music.forget_index()
+    _fake(monkeypatch, albums)
+    st = asyncio.run(music.add_artist(10, "new"))
+    aid = {a["deezer_id"]: a["album_id"] for a in st["albums"]}
+    assert {a["deezer_id"]: a["state"] for a in st["albums"]}[120] == "have"
+
+    r = music.remove_albums([aid[120]], delete_files=True)
+    assert r == {"removed": 1, "deleted": 1, "kept": []}
+    assert not other.exists() and (flac / "Z").exists()  # artist folder emptied → gone, letter folder kept
+    st = music.artist_state(1)
+    assert 120 not in {a["deezer_id"] for a in st["albums"]} and st["removed"][0]["deezer_id"] == 120
+    assert music.want_missing(1) == 1  # the Zutons' own missing album; Gospel Hour isn't wanted again
+    assert music.next_album()["deezer_id"] != 120
+    assert music.artists()[0]["have"] == 1
+
+    # Follow: a new Zutons-genre album is grabbed, a new album in the removed one's genre is not
+    _fake(monkeypatch, albums + [
+        {"deezer_id": 130, "title": "Psalms", "record_type": "album", "release_date": "2001-01-01", "explicit": False, "tracks": 2, "genre_id": 7},
+        {"deezer_id": 131, "title": "The Big Decider", "record_type": "album", "release_date": "2008-01-01", "explicit": False, "tracks": 2, "genre_id": 152}])
+    assert asyncio.run(music.refresh_artist(1)) == ["The Big Decider"]
+
+    # downloading a removed album by hand brings it back
+    st = asyncio.run(music.add_album(120))
+    assert st["state"] == "wanted"
+
+
+def test_album_folder_delete_is_guarded(env):
+    flac, _ = _roots(env)
+    (flac / "Z" / "The Zutons" / "X").mkdir(parents=True)
+    assert not music._album_dir_ok(str(flac)) and not music._album_dir_ok(str(flac / "Z"))
+    assert not music._album_dir_ok(str(flac / "Z" / "The Zutons"))  # the artist folder
+    assert not music._album_dir_ok(str(env["tmp"]))
+    assert music._album_dir_ok(str(flac / "Z" / "The Zutons" / "X"))
+    assert not music.delete_album_files(str(flac / "Z" / "The Zutons")) and (flac / "Z" / "The Zutons").exists()
+
+
+def test_remove_keeps_folder_shared_with_kept_album(env, monkeypatch):
+    flac, _ = _roots(env)
+    own = flac / "Z" / "The Zutons" / "Greatest Hits"
+    own.mkdir(parents=True)
+    (own / "01- Valerie.flac").write_bytes(b"x")
+    music.forget_index()
+    _fake(monkeypatch, [{"deezer_id": 140, "title": "Greatest Hits", "record_type": "album", "release_date": "2010-01-01", "explicit": False, "tracks": 1},
+                        {"deezer_id": 141, "title": "Greatest Hits", "record_type": "album", "release_date": "1990-01-01", "explicit": False, "tracks": 1}])
+    st = asyncio.run(music.add_artist(10, "none"))
+    other = next(a for a in st["albums"] if a["deezer_id"] == 141)
+    r = music.remove_albums([other["album_id"]], delete_files=True)
+    assert r["deleted"] == 0 and r["kept"] == [str(own)] and own.exists()
