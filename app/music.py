@@ -649,6 +649,127 @@ def restore_album(album_id: int) -> dict:
     return album_state(album_id)
 
 
+# ------------------------------------------------------------------ genre tag --
+# Deezer (so deemix) tags a lot of rock & roll and punk as "Alternative". A genre picked for an album, or for the
+# band (every album of theirs without its own), replaces the genre tag of its files: now if they're in the library,
+# else once the download finishes. Clearing it leaves the files as they are.
+GENRES = ["Rock & Roll", "Punk Rock", "Hardcore Punk", "Pop Punk", "Garage Rock", "Hard Rock", "Classic Rock",
+          "Alternative", "Indie Rock", "Grunge", "Stoner Rock", "Psychobilly", "Rockabilly", "Blues Rock",
+          "Heavy Metal", "Thrash Metal", "Metal", "Ska", "Pop", "Hip-Hop", "Electronic", "Country", "Folk", "Blues",
+          "Jazz", "Soul", "Reggae", "Soundtrack"]
+
+
+def _clean_genre(g) -> str | None:
+    g = re.sub(r"\s+", " ", str(g or "")).strip()[:60]
+    return g or None
+
+
+def genre_of(album_row: dict | None, artist_id: int | None = None) -> str | None:
+    """The genre tag an album gets: its own, else its band's, else none (deemix's stays)."""
+    if album_row and album_row.get("genre"):
+        return album_row["genre"]
+    aid = (album_row or {}).get("artist_id") or artist_id
+    art = db.one("SELECT genre FROM music_artists WHERE id=?", (aid,)) if aid else None
+    return (art or {}).get("genre") or None
+
+
+def genres() -> list[str]:
+    """Suggestions: the ones already picked first, then common ones."""
+    used = [r["g"] for r in db.q("SELECT genre g FROM music_albums WHERE genre IS NOT NULL UNION "
+                                 "SELECT genre FROM music_artists WHERE genre IS NOT NULL")]
+    return sorted(set(used), key=str.lower) + [g for g in GENRES if g not in used]
+
+
+def write_genre(folder: str | None, genre: str, titles: set[str] | None = None) -> int:
+    """Set the genre tag of every audio file in an album folder (only songs in `titles` when given: a folder two
+    same-title albums share). Returns how many files were changed. Best effort per file."""
+    if not folder or not genre or not os.path.isdir(folder):
+        return 0
+    import mutagen
+    n = 0
+    for d, _s, files in os.walk(folder):
+        for f in files:
+            if not f.lower().endswith(AUDIO) or (titles is not None and _song_name(os.path.splitext(f)[0]) not in titles):
+                continue
+            try:
+                t = mutagen.File(os.path.join(d, f), easy=True)
+                if t is None:
+                    continue
+                if t.tags is None:
+                    t.add_tags()
+                if list(t.get("genre") or []) == [genre]:
+                    continue
+                t["genre"] = [genre]
+                t.save()
+                n += 1
+            except Exception:  # noqa: BLE001
+                continue
+    return n
+
+
+async def _tag_album(row: dict, genre: str) -> int:
+    """Retag an album already in the library (its own songs only when the folder is shared)."""
+    folder = row.get("folder")
+    if not folder or not os.path.isdir(folder):
+        return 0
+    titles = await _own_titles(folder, row)
+    return await asyncio.to_thread(write_genre, folder, genre, titles)
+
+
+async def _own_titles(folder: str, row: dict) -> set[str] | None:
+    """None = tag every song in the folder. When a removed album (another band's, same title) shares it: only this
+    album's songs (none if Deezer can't say which). Two editions of one album sharing a folder are tagged whole."""
+    if not any(r.get("ignored") for r in _shares(folder, row["id"])):
+        return None
+    try:
+        return await album_titles(row["deezer_id"])
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+async def set_album_genre(deezer_id: int, genre) -> dict:
+    row = db.one("SELECT * FROM music_albums WHERE deezer_id=?", (deezer_id,))
+    if not row:
+        await add_album(deezer_id, download=False)
+        row = db.one("SELECT * FROM music_albums WHERE deezer_id=?", (deezer_id,))
+    g = _clean_genre(genre)
+    db.update("music_albums", row["id"], {"genre": g})
+    row = db.one("SELECT * FROM music_albums WHERE id=?", (row["id"],))
+    use = genre_of(row)
+    n = await _tag_album(row, use) if use and not row.get("ignored") else 0
+    if n:
+        db.log(f"Music: genre of {row['title']} set to {use} ({n} files)")
+        from .services import mediaserver
+        mediaserver.scan_soon([row["folder"]])
+    return {"genre": g, "uses": use, "tagged": n}
+
+
+async def set_artist_genre(deezer_id: int, genre) -> dict:
+    """The band's genre: every album of theirs in the library without a genre of its own is retagged."""
+    art = await _ensure_artist(deezer_id)
+    if not art["last_refresh"]:
+        await refresh_artist(art["id"])  # albums already in the music folder get their rows (and folders)
+    g = _clean_genre(genre)
+    db.update("music_artists", art["id"], {"genre": g})
+    n = albums = 0
+    folders = []
+    if g:
+        for r in db.q("SELECT * FROM music_albums WHERE artist_id=? AND folder IS NOT NULL AND NOT IFNULL(ignored, 0) "
+                      "AND genre IS NULL", (art["id"],)):
+            if any(x.get("genre") and not x.get("ignored") for x in _shares(r["folder"], r["id"])):
+                continue  # another edition in this folder has a genre of its own
+            k = await _tag_album(r, g)
+            if k:
+                n += k
+                albums += 1
+                folders.append(r["folder"])
+    if n:
+        db.log(f"Music: genre of {art['name']} set to {g} ({albums} albums, {n} files)")
+        from .services import mediaserver
+        mediaserver.scan_soon(folders)
+    return {"genre": g, "albums": albums, "tagged": n}
+
+
 def remove_artist(artist_id: int) -> None:
     for d in db.q("SELECT d.id FROM downloads d JOIN music_albums a ON a.id=d.music_album_id "
                   "WHERE a.artist_id=? AND d.status IN ('queued','downloading')", (artist_id,)):
@@ -743,12 +864,13 @@ async def artist_page(deezer_id: int) -> dict:
         if not row["last_refresh"] or not db.one("SELECT 1 FROM music_albums WHERE artist_id=?", (row["id"],)):
             await refresh_artist(row["id"])
         st = artist_state(row["id"])
-        return {"artist": {**(await deezer.artist(deezer_id)), **{k: row[k] for k in ("id", "monitored")}},
+        return {"artist": {**(await deezer.artist(deezer_id)), **{k: row[k] for k in ("id", "monitored", "genre")}},
+                "genre_choices": genres(),
                 "tracked": True, "albums": st["albums"], "removed": st["removed"], "types": sorted(wanted_types()), "missing": len(missing_editions(row["id"]))}
     art = await deezer.artist(deezer_id)
     albums = annotate(await deezer.artist_albums(deezer_id))
     albums.sort(key=lambda a: a.get("release_date") or "", reverse=True)
-    return {"artist": art, "tracked": False, "albums": albums}
+    return {"artist": art, "tracked": False, "albums": albums, "genre_choices": genres()}
 
 
 # ------------------------------------------------------------- downloading --
@@ -902,6 +1024,9 @@ async def _run_album(dl_id: int, a: dict, quality: str, dest: str, existing: str
             notes = ([f"{mp3} track{'s' if mp3 != 1 else ''} in MP3 320 (no FLAC on Deezer)"] if mp3 else []) + \
                 ([f"{missing} track{'s' if missing != 1 else ''} not in {label} on Deezer"] if missing else [])
             note = "; ".join(notes) or None
+            g = genre_of(db.one("SELECT * FROM music_albums WHERE id=?", (a["id"],)))
+            if g:  # the genre picked by hand instead of Deezer's
+                await asyncio.to_thread(write_genre, folder, g, await _own_titles(folder, a))
             db.update("music_albums", a["id"], {"folder": folder, "message": note})
             db.ex("UPDATE downloads SET status='imported', progress=100, dest_dir=?, message=?, updated=datetime('now') WHERE id=?",
                   (folder, f"{got} tracks" + (f" ({note})" if note else ""), dl_id))
@@ -1045,6 +1170,10 @@ async def _run_song(dl_id: int, track_id: int, quality: str) -> None:
         target = os.path.join(folder, f"{n:02d}- {_safe(t['title'])}{os.path.splitext(src)[1].lower()}")
         await asyncio.to_thread(shutil.move, src, target)
         await asyncio.to_thread(_retag, target, n)
+        g = genre_of(db.one("SELECT * FROM music_albums WHERE deezer_id=?", (t.get("album_id") or 0,)),
+                     (_artist_row(alb.get("artist_id") or t.get("artist_id") or 0) or {}).get("id"))
+        if g:
+            await asyncio.to_thread(write_genre, folder, g, {_song_name(os.path.splitext(os.path.basename(target))[0])})
         covers = [os.path.join(d, f) for d, _s, fs in os.walk(stage) for f in fs if f.lower() == "cover.jpg"]
         if not any(os.path.exists(os.path.join(folder, c)) for c in ("cover.jpg", "folder.jpg", "cover.png", "folder.png")):
             if covers:

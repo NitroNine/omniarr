@@ -260,6 +260,8 @@ MIGRATIONS = [
     ("downloads", "music_track_id", "INTEGER"),
     ("downloads", "download_secs", "INTEGER"),
     ("music_albums", "ignored", "INTEGER DEFAULT 0"),  # removed by hand (e.g. another band with the same name): never wanted again
+    ("music_albums", "genre", "TEXT"),  # genre tag chosen by hand (deemix writes Deezer's, often "Alternative")
+    ("music_artists", "genre", "TEXT"),  # the band's genre tag: every album of theirs without its own
     ("music_albums", "genre_id", "INTEGER"),  # Deezer genre: a new release in the genre of removed albums isn't auto-grabbed  # NZBGet's DownloadTimeSec: time spent downloading (History shows it)  # single songs downloaded by the built-in deemix (Deezer track id)
 ]
 

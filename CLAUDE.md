@@ -136,6 +136,12 @@ moved to local; this file carries the context over.
   into a folder another album row has counts only its own songs (`album_titles` ∩ `songs_in`); removing deletes only the
   removed album's songs (not the kept one's) and the folder once empty; a removed album's folder is never linked to another row.
   Follow doesn't grab a new release whose Deezer `genre_id` only removed albums have (`other_band`). Downloading it by hand undoes it.
+  **Genre tag** (2026-12-11, Brendan: Deezer/deemix tags Rock & Roll and Punk Rock as "Alternative"): a Genre field in the
+  album window (`PUT /api/music/album/{deezer_id}/genre`, `music_albums.genre`) and on the artist page (`PUT /api/music/artist/{deezer_id}/genre`,
+  `music_artists.genre` = every album of theirs without its own). `music.write_genre` (mutagen) replaces the files' genre tag now
+  if in the library, else when the album / song download finishes (`genre_of`: album's, else band's, else Deezer's stays). A folder shared with a
+  removed album (other band) only gets this album's songs; two editions in one folder are tagged whole; the band's genre skips a folder where
+  another edition has its own. Clearing leaves files as they are.
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
 - **People** (2026-12-06, Brendan: "search names and see an entire list of movies and TV shows they've been on"; `#/people`, every user,
   `/api/people?q=`, `/api/people/{id}`, `metadata.search_people` / `metadata.person` → `person_credits`): TMDB combined credits, one entry
@@ -156,7 +162,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 260 tests
+.venv/bin/pytest -q                       # 263 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

@@ -256,3 +256,5 @@ table.kv tr:last-child th, table.kv tr:last-child td { border-bottom: 0; }
 .sdisk + .sdisk { margin-top: 14px; }
 .mu-removed { margin-top: 24px; }
 .mu-removed summary { cursor: pointer; }
+.mu-genre { gap: 6px; align-items: center; margin: 6px 0; }
+.mu-genre input { width: 180px; }

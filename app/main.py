@@ -1566,7 +1566,34 @@ async def music_album(deezer_id: int):
         d = busy.get(t.get("id"))
         t["state"] = d["status"] if d else "have" if music.norm(t["title"] or "") in have else ""
         t["progress"] = d["progress"] if d else 0
+    row = db.one("SELECT * FROM music_albums WHERE deezer_id=?", (deezer_id,))
+    art = music._artist_row(a.get("artist_id") or 0)
+    a["genre_tag"] = (row or {}).get("genre")  # picked for this album
+    a["artist_genre"] = (art or {}).get("genre")  # picked for the band
+    a["genre_choices"] = music.genres()
     return a
+
+
+class GenreIn(BaseModel):
+    genre: str | None = None
+
+
+@app.put("/api/music/album/{deezer_id}/genre")
+async def music_album_genre(deezer_id: int, body: GenreIn):
+    """The genre tag for an album (empty = the band's, else Deezer's); files in the library are retagged now."""
+    try:
+        return await music.set_album_genre(deezer_id, body.genre)
+    except Exception as e:  # noqa: BLE001
+        _music_err(e)
+
+
+@app.put("/api/music/artist/{deezer_id}/genre")
+async def music_artist_genre(deezer_id: int, body: GenreIn):
+    """The band's genre tag: its albums without their own are retagged now, and new downloads get it."""
+    try:
+        return await music.set_artist_genre(deezer_id, body.genre)
+    except Exception as e:  # noqa: BLE001
+        _music_err(e)
 
 
 class ArtistIn(BaseModel):
