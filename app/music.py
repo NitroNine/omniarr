@@ -354,7 +354,8 @@ def _save_album(a: dict, artist_row: dict, wanted: bool = False) -> dict:
             upd["tracks"] = a["tracks"]
         if a.get("genre_id"):
             upd["genre_id"] = a["genre_id"]
-        if folder and not row["folder"] and not row.get("ignored"):
+        if folder and not row["folder"] and not row.get("ignored") and not db.one(
+                "SELECT 1 FROM music_albums WHERE folder=? AND ignored=1", (folder,)):
             upd["folder"] = folder
         db.update("music_albums", row["id"], upd)
         return db.one("SELECT * FROM music_albums WHERE id=?", (row["id"],))
@@ -458,9 +459,11 @@ async def refresh_artist(artist_id: int) -> list[str]:
     for a in fresh:  # the other editions, not wanted
         if not db.one("SELECT 1 FROM music_albums WHERE deezer_id=?", (a["deezer_id"],)):
             _save_album(a, art)
+    removed_dirs = {r["folder"] for r in db.q("SELECT folder FROM music_albums WHERE artist_id=? AND ignored=1 "
+                                              "AND folder IS NOT NULL", (artist_id,))}
     for r in db.q("SELECT * FROM music_albums WHERE artist_id=? AND folder IS NULL AND NOT IFNULL(ignored, 0)", (artist_id,)):
         f = find_album(art["name"], r["title"])
-        if f and not only_songs(f):
+        if f and not only_songs(f) and f not in removed_dirs:
             db.update("music_albums", r["id"], {"folder": f})
     db.update("music_artists", artist_id, {"last_refresh": db.one("SELECT datetime('now') t")["t"]})
     if new_titles:
@@ -541,8 +544,34 @@ def delete_album_files(path: str) -> bool:
     return True
 
 
-def remove_albums(album_ids: list[int], delete_files: bool = False) -> dict:
-    """Remove albums for good: not wanted, never grabbed by Follow / Download all missing; files deleted if asked."""
+async def album_titles(deezer_id: int) -> set[str]:
+    """The normalised song titles of a Deezer album (as `songs_in` reads file names)."""
+    return {norm(t["title"] or "") for t in (await deezer.album(deezer_id)).get("track_list", []) if t.get("title")}
+
+
+def _shares(folder: str, aid: int) -> list[dict]:
+    return db.q("SELECT * FROM music_albums WHERE folder=? AND id != ?", (folder, aid))
+
+
+def _drop_songs(folder: str, titles: set[str]) -> int:
+    """Delete the audio files in an album folder whose song title is in `titles`. Returns how many."""
+    n = 0
+    if not _album_dir_ok(folder):
+        return 0
+    for d, _s, files in os.walk(folder):
+        for f in files:
+            if f.lower().endswith(AUDIO) and _song_name(os.path.splitext(f)[0]) in titles:
+                os.remove(os.path.join(d, f))
+                n += 1
+    return n
+
+
+async def remove_albums(album_ids: list[int], delete_files: bool = False) -> dict:
+    """Remove albums for good: not wanted, never grabbed by Follow / Download all missing; files deleted if asked.
+
+    Two artists with one name can have albums with one title (Fuckface's "Fuckface", 1997 and 2013): both land in one
+    folder. Then only the removed album's songs are deleted (none that the kept album also has), and the folder only
+    if nothing is left; the kept album stops counting that folder as its own."""
     removed = deleted = 0
     kept: list[str] = []
     for aid in album_ids:
@@ -554,19 +583,42 @@ def remove_albums(album_ids: list[int], delete_files: bool = False) -> dict:
             cancel(d["id"])
         upd = {"ignored": 1, "wanted": 0, "message": None, "last_try": None}
         folder = r["folder"]
-        shared = folder and db.one("SELECT 1 FROM music_albums WHERE folder=? AND id != ? AND NOT IFNULL(ignored, 0) "
-                                   "AND id NOT IN (%s)" % ",".join("?" * len(album_ids)), (folder, aid, *album_ids))
-        if delete_files and folder and shared:
-            kept.append(folder)  # the same folder is another album's (same title): leave it
-        elif delete_files and folder and not only_songs(folder):
-            if delete_album_files(folder):
-                deleted += 1
-                upd["folder"] = None
-            else:
+        others = [o for o in _shares(folder, aid) if o["id"] not in album_ids and not o["ignored"]] if folder else []
+        gone = False
+        if delete_files and folder and not only_songs(folder):
+            if not others:
+                gone = await asyncio.to_thread(delete_album_files, folder)
+                if not gone:
+                    kept.append(folder)
+            elif not _album_dir_ok(folder):
                 kept.append(folder)
+            else:
+                try:
+                    mine = await album_titles(r["deezer_id"])
+                    theirs: set[str] = set()
+                    for o in others:
+                        theirs |= await album_titles(o["deezer_id"])
+                except Exception as e:  # noqa: BLE001 - without the track lists nothing is deleted
+                    db.log(f"Music: couldn't read {r['title']}'s songs from Deezer, files kept: {e}", "warn")
+                    mine, theirs = set(), set()
+                n = await asyncio.to_thread(_drop_songs, folder, mine - theirs)
+                if n and not count_audio(folder):  # it held only the removed album
+                    gone = await asyncio.to_thread(delete_album_files, folder)
+                    for o in others:
+                        db.update("music_albums", o["id"], {"folder": None})
+                elif n:  # some songs went, the kept album's stay
+                    deleted += 1
+                    forget_index()
+                    from .services import mediaserver
+                    mediaserver.scan_soon([folder])
+                else:
+                    kept.append(folder)
+        if gone:
+            deleted += 1
+            upd["folder"] = None
         db.update("music_albums", aid, upd)
         removed += 1
-        db.log(f"Music: removed {r['artist']} - {r['title']}" + (" and its files" if upd.get("folder", 1) is None else ""))
+        db.log(f"Music: removed {r['artist']} - {r['title']}" + (" and its files" if gone else ""))
     return {"removed": removed, "deleted": deleted, "kept": kept}
 
 
@@ -795,6 +847,12 @@ async def _run_album(dl_id: int, a: dict, quality: str, dest: str, existing: str
         if folder and folder.startswith(root()):
             await asyncio.to_thread(remove_cut_off, folder)  # never count (or keep) a half-written track
         got = await asyncio.to_thread(count_audio, folder) if folder and folder.startswith(root()) else 0
+        if got and _shares(folder, a["id"]):
+            # another album with this title (another artist with this name) has this folder: its songs aren't ours
+            try:
+                got = len(await album_titles(a["deezer_id"]) & await asyncio.to_thread(songs_in, folder))
+            except Exception:  # noqa: BLE001
+                pass
         missing = sum(1 for e in errors if deemix.unavailable(e))  # tracks Deezer doesn't have at this quality
         others = [e for e in errors if not deemix.unavailable(e)]
         label = deemix.LABEL.get(quality, quality)
