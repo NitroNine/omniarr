@@ -440,16 +440,17 @@ def want_missing(artist_id: int) -> int:
 
 
 async def add_artist(deezer_id: int, monitor: str = "new") -> dict:
-    """Track an artist. monitor: 'new' = grab future releases, 'all' = also every missing album now, 'none' = neither."""
-    if monitor not in ("new", "all", "none"):
-        raise ValueError("monitor must be new, all or none")
-    art = await _ensure_artist(deezer_id, monitored=monitor != "none")
+    """Track an artist. monitor: 'new' = grab future releases, 'all' = also every missing album now, 'none' = neither,
+    'missing' = every missing album now without following (Omniarr's own UI: Brendan doesn't follow artists, 2026-12-11)."""
+    if monitor not in ("new", "all", "none", "missing"):
+        raise ValueError("monitor must be new, all, none or missing")
+    art = await _ensure_artist(deezer_id, monitored=monitor in ("new", "all"))
     albums = await deezer.artist_albums(deezer_id)
     index(fresh=True)
     for a in albums:
         _save_album(a, art)
     db.update("music_artists", art["id"], {"last_refresh": db.one("SELECT datetime('now') t")["t"]})
-    n = want_missing(art["id"]) if monitor == "all" else 0
+    n = want_missing(art["id"]) if monitor in ("all", "missing") else 0
     have = db.one("SELECT COUNT(*) c FROM music_albums WHERE artist_id=? AND folder IS NOT NULL", (art["id"],))["c"]
     db.log(f"Music: added {art['name']}" + (f", {n} album(s) wanted" if n else "") + (f", {have} already in the music folder" if have else ""))
     return artist_state(art["id"])
@@ -743,7 +744,7 @@ async def artist_page(deezer_id: int) -> dict:
             await refresh_artist(row["id"])
         st = artist_state(row["id"])
         return {"artist": {**(await deezer.artist(deezer_id)), **{k: row[k] for k in ("id", "monitored")}},
-                "tracked": True, "albums": st["albums"], "removed": st["removed"], "missing": len(missing_editions(row["id"]))}
+                "tracked": True, "albums": st["albums"], "removed": st["removed"], "types": sorted(wanted_types()), "missing": len(missing_editions(row["id"]))}
     art = await deezer.artist(deezer_id)
     albums = annotate(await deezer.artist_albums(deezer_id))
     albums.sort(key=lambda a: a.get("release_date") or "", reverse=True)

@@ -1500,8 +1500,7 @@ function muAlbumCard(a, ref, pick) {
     <div class="chips">${a.record_type && a.record_type !== "album" ? `<span class="chip">${esc(MU_TYPES[a.record_type] ? MU_TYPES[a.record_type].replace(/s$/, "") : a.record_type)}</span>` : ""}${year ? `<span class="chip">${year}</span>` : ""}${muChip(a)}</div></div></div>`;
 }
 function muArtistCard(a) {
-  const chips = a.have !== undefined ? `${a.have ? `<span class="chip ok">${a.have}</span>` : ""}${a.wanted ? `<span class="chip bad">${a.wanted} wanted</span>` : ""}${a.monitored ? '<span class="chip">Following</span>' : ""}`
-    : `${a.monitored ? '<span class="chip">Following</span>' : a.tracked ? '<span class="chip">In Omniarr</span>' : ""}`;
+  const chips = a.fans ? `<span class="chip">${Number(a.fans).toLocaleString()} fans</span>` : "";
   return `<div class="card" onclick="location.hash='#/music/artist/${a.deezer_id}'" title="${esc(a.name)}">${poster(a.picture, a.name)}
     <div class="meta"><div class="title">${esc(a.name)}</div><div class="chips">${chips}</div></div></div>`;
 }
@@ -1522,11 +1521,8 @@ async function renderMusic(sub, id) {
   if (MU.term && MU.results) drawMuResults();
   const lib = await api("/music");
   $("#mustat").innerHTML = lib.problem ? `<p class="rej">${esc(lib.problem)}${lib.problem.includes("Settings") ? ' — <a href="#/settings/music">Settings → Music</a>' : ""}</p>` : "";
-  $("#mulib").innerHTML = lib.artists.length ? `<h3>Your artists <span class="muted small">(${lib.artists.length})</span></h3>
-    <div class="grid books">${lib.artists.map(muArtistCard).join("")}</div>
-    <p class="small muted">Albums go into <code>${esc(lib.root)}</code> as Letter / Artist / Album, in ${esc(lib.quality === "flac" ? "FLAC" : "MP3 " + lib.quality)}.
-    ${lib.folders.length > 1 ? `Albums already in ${lib.folders.slice(1).map((f) => `<code>${esc(f)}</code>`).join(", ")} count as in the library too.` : ""}
-    Followed artists' new ${esc(lib.types.map((t) => MU_TYPES[t] || t).join(" and ").toLowerCase())} download by themselves (<a href="#/settings/music">change</a>).</p>` : "";
+  $("#mulib").innerHTML = `<p class="small muted">Albums go into <code>${esc(lib.root)}</code> as Letter / Artist / Album, in ${esc(lib.quality === "flac" ? "FLAC" : "MP3 " + lib.quality)}.
+    ${lib.folders.length > 1 ? `Albums already in ${lib.folders.slice(1).map((f) => `<code>${esc(f)}</code>`).join(", ")} count as in the library too.` : ""}</p>`;
   if (!MU.disc) {
     $("#mudisc").innerHTML = '<p class="muted">Loading Deezer…</p>';
     MU.disc = await api("/music/discover").catch((e) => [{ title: "New releases", items: [], error: e.message }]);
@@ -1564,10 +1560,8 @@ async function renderMusicArtist(deezerId, keepPick) {
   view.innerHTML = `<div class="toolbar"><a href="#/music"><button class="small">← Music</button></a></div>
     <div class="abbook">${a.picture ? `<img src="${esc(a.picture)}" alt="" style="border-radius:50%">` : ""}<div>
       <h2>${esc(a.name)}</h2><p class="small muted">${a.albums ? `${a.albums} releases on Deezer` : ""}${a.fans ? ` · ${Number(a.fans).toLocaleString()} fans` : ""}</p>
-      ${d.tracked ? `<div class="toolbar"><label><input type="checkbox" id="mufollow" ${a.monitored ? "checked" : ""}> Follow: download new releases</label>
-          ${missing ? `<button id="muall">Download all missing (${missing})</button>` : ""}<button class="danger small" id="murm">Remove from Omniarr</button></div>`
-        : `<div class="toolbar"><select id="mumon"><option value="new">Follow: download new releases</option><option value="all">Download all missing albums + new releases</option><option value="none">Just add (download nothing yet)</option></select>
-          <button class="primary" id="muadd">${addLabel()} artist</button></div>`}
+      ${d.tracked ? (missing ? `<div class="toolbar"><button id="muall" title="One edition of each ${esc((d.types || ["album", "ep"]).map((t) => (MU_TYPES[t] || t).replace(/s$/, "").toLowerCase()).join(" / "))} not in your music folder; live albums left out">Download all missing (${missing})</button></div>` : "")
+        : `<div class="toolbar"><button id="muadd" title="One edition of each album / EP not in your music folder; live albums left out">Download all missing albums</button></div>`}
       <p class="small muted">Albums already in your music folders show as In library. Click an album to download it on its own.</p>
       <div class="toolbar">${picking ? `<button class="danger" id="murmsel" disabled>Remove selected</button><button id="mupickoff">Cancel</button>
           <span class="small muted">Tick the albums that aren't by ${esc(a.name)}.</span>`
@@ -1582,11 +1576,9 @@ async function renderMusicArtist(deezerId, keepPick) {
     muPickCount();
   } else if ($("#mupickon")) $("#mupickon").onclick = () => { MU.pick = new Set(); renderMusicArtist(deezerId, true); };
   if (d.tracked) {
-    $("#mufollow").onchange = (e) => guard(async () => { await api("/music/artists/" + a.id, { method: "PUT", body: { monitored: e.target.checked } }); toast(e.target.checked ? "Following — new releases download by themselves" : "Not following"); });
     if ($("#muall")) $("#muall").onclick = () => guard(async () => { $("#muall").disabled = true; await api("/music/artists/" + a.id, { method: "PUT", body: { want_all: true } }); toast("Downloading the missing albums, one at a time"); renderMusicArtist(deezerId); });
-    $("#murm").onclick = async () => { if (await ask(`Remove ${a.name} from Omniarr? Files already downloaded stay in the music folder.`)) guard(async () => { await api("/music/artists/" + a.id, { method: "DELETE" }); toast("Removed"); location.hash = "#/music"; }); };
   } else {
-    $("#muadd").onclick = () => guard(async () => { $("#muadd").disabled = true; await api("/music/artists", { method: "POST", body: { deezer_id: deezerId, monitor: $("#mumon").value } }); toast(`Added ${a.name}`); renderMusicArtist(deezerId); });
+    $("#muadd").onclick = () => guard(async () => { $("#muadd").disabled = true; const r = await api("/music/artists", { method: "POST", body: { deezer_id: deezerId, monitor: "missing" } }); const n = r.albums.filter((x) => x.state === "wanted").length; toast(n ? `Downloading ${n} album${n === 1 ? "" : "s"}, one at a time` : "You have every album already"); renderMusicArtist(deezerId); });
   }
   if (d.albums.some((x) => x.state === "downloading" || (x.state === "wanted" && !x.upcoming))) setTimeout(() => { if (location.hash === `#/music/artist/${deezerId}` && $("#modal").classList.contains("hidden") && !MU.pick) renderMusicArtist(deezerId); }, 10000);
 }
@@ -1671,7 +1663,7 @@ function renderMusicSettings(el, s) {
       ["deezer_arl", "Deezer ARL", "password", "Your Deezer login cookie. On deezer.com, signed in: open the browser's developer tools → Storage / Application → Cookies → www.deezer.com → copy the value of <code>arl</code>. It lasts about 3 months; when downloads say the login failed, paste a new one."],
       ["music_quality", "Quality", [["flac", "FLAC (lossless)"], ["320", "MP3 320 kbps"], ["128", "MP3 128 kbps"]], "Tracks Deezer doesn't have in this quality are skipped, unless the MP3 320 option below is on."],
       ["music_mp3_fallback", "MP3 320 when there's no FLAC", "checkbox", "With FLAC quality: a track Deezer has no FLAC of comes down as MP3 320 kbps instead of being skipped (never lower than 320). The album folder can then hold FLAC and MP3 files. Turning it on also tries again the albums that were short of FLAC tracks."],
-      ["music_types", "Followed artists: download new", "text", "Deezer release types, comma-separated: <code>album</code>, <code>ep</code>, <code>single</code>, <code>compile</code> (compilations)."],
+      ["music_types", "Download all missing: types", "text", "Deezer release types, comma-separated: <code>album</code>, <code>ep</code>, <code>single</code>, <code>compile</code> (compilations)."],
       ["root_music", "Music folder", "folder", "Albums go in here as Letter / Artist / Album / 01- Title.flac. Empty = the /music mount if the container has one, else the first of /data/music/FLAC, /data/media/music/FLAC or /data/music that exists. Format folders next to it (e.g. Compressed next to FLAC) are checked for albums you already have."],
     ], s)}
     <span></span><div class="toolbar"><button class="primary" id="musave">Save</button><button id="mutest">Save &amp; check login</button></div>

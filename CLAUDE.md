@@ -114,6 +114,9 @@ moved to local; this file carries the context over.
   track count, else retry after 6 h; an album with no track at that quality gets wanted=0 + "Not in FLAC on Deezer" (state `unavailable`, not retried, skipped by Download all missing). deemix skips existing files (overwriteFile n), so a run killed mid-track leaves a cut-off FLAC that looks fine: `flac_cut_off` (< 160 kbit/s for its STREAMINFO length) files are deleted before and after each run. Track names = `NN- Title` (library-wide rename 2026-11-27, Brendan; plan/undo lists in /mnt/user/appdata/omniarr/rename-*.tsv, also applied to musicbackup and Ultra.cc): deemix replaces bad characters with a space and `tidy_names` closes up spaces/underscores once an album is complete. No disc numbers anywhere (Brendan, 2026-11-27): deemix writes none, `flatten_discs` merges CD folders (or disc tags in one folder) into one list numbered straight through and retags with mutagen; `strip_discs` for single-disc albums. Live albums (`is_live`, by title) are never wanted by Follow / Download all missing (Brendan doesn't want them). Job `music_refresh`: each artist every 12 h, new releases of `music_types`
   (default album,ep), one edition per base title. Owned albums = `find_album` over `root_music` (empty = `/music` mount
   if present; Tower: /music = /mnt/nvme2tb/Navidrome, Brendan's FLAC library served by Theremin, 2026-11-27) + sibling format folders (Compressed, opus files), letter folders.
+  **No following** (2026-12-11, Brendan: "I will manually look for bands and albums each time"): Omniarr's Music page has no
+  Your artists / New from your artists and no Follow controls; an artist page offers Download all missing (`add_artist(monitor="missing")`
+  for an artist not in Omniarr yet: wants every missing album, monitored 0). The follow API stays for Theremin Web.
   **Single songs** (2026-12-01, Brendan): Music search lists Songs and the album window has "Download song" per track
   (`POST /api/music/songs`, `music.add_song`): `downloads.music_track_id` rows (Deezer track id; importer and the
   space check skip them), queued before the album backlog in the same one-at-a-time job (`_run_song`): deemix
@@ -153,7 +156,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 259 tests
+.venv/bin/pytest -q                       # 260 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
