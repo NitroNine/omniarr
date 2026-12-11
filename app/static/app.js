@@ -1868,23 +1868,48 @@ async function titlePicker(name, kind) {
 function magnetName(m) { try { return new URLSearchParams(m.trim().replace(/^magnet:\?/i, "")).get("dn") || ""; } catch { return ""; } }
 async function torrentAdd() {
   modal(`<h2>Add torrent</h2><div class="form" id="tform">
-    <label>Magnet link</label><textarea id="tmag" rows="3" placeholder="magnet:?xt=urn:btih:…"></textarea>
-    <label>or .torrent file</label><input type="file" id="tfile" accept=".torrent,application/x-bittorrent">
-    <label>Type</label><select id="tkind"><option value="movie">Movie</option><option value="tv">TV</option><option value="">Link later</option></select>
-    <label>Title</label><select id="titem"></select>
+    <label>Magnet link</label><textarea id="tmag" rows="3" placeholder="magnet:?xt=urn:btih:… (several: one per line)"></textarea>
+    <label>or .torrent file</label><input type="file" id="tfile" multiple accept=".torrent,application/x-bittorrent">
+    <label class="tone">Type</label><select id="tkind" class="tone"><option value="movie">Movie</option><option value="tv">TV</option><option value="">Link later</option></select>
+    <label class="tone">Title</label><select id="titem" class="tone"></select>
     <span></span><div id="tguess" class="small muted"></div>
     <span></span><div class="toolbar"><button class="primary" id="tgo">Add</button><button onclick="closeModal()">Cancel</button></div></div>`);
-  window._tname = () => { const f = $("#tfile").files[0]; return f ? f.name.replace(/\.torrent$/i, "") : magnetName($("#tmag").value); };
-  const changed = () => { const n = window._tname(); const tv = /\bS\d{1,2}(E\d{1,3})?\b|\bseason\b/i.test(n.replace(/[._]/g, " ")); if (n && $("#tkind").value && tv !== ($("#tkind").value === "tv")) { $("#tkind").value = tv ? "tv" : "movie"; $("#tkind").onchange(); } else window._tguess(); };
+  const magnets = () => $("#tmag").value.split(/\s*\n\s*/).map((m) => m.trim()).filter(Boolean);
+  const count = () => $("#tfile").files.length || magnets().length;
+  window._tname = () => { const f = $("#tfile").files[0]; return f ? f.name.replace(/\.torrent$/i, "") : magnetName(magnets()[0] || ""); };
+  const changed = () => {
+    const many = count() > 1;
+    document.querySelectorAll("#tform .tone").forEach((e) => { e.style.display = many ? "none" : ""; });
+    if (many) { $("#tguess").textContent = `${count()} torrents: added without a title (they download to the torrent folder; you can link one later from the Torrents tab).`; return; }
+    const n = window._tname(); const tv = /\bS\d{1,2}(E\d{1,3})?\b|\bseason\b/i.test(n.replace(/[._]/g, " "));
+    if (n && $("#tkind").value && tv !== ($("#tkind").value === "tv")) { $("#tkind").value = tv ? "tv" : "movie"; $("#tkind").onchange(); } else window._tguess();
+  };
   $("#tmag").addEventListener("input", changed); $("#tfile").onchange = changed;
   await titlePicker("", "movie");
+  const read = (f) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); });
   $("#tgo").onclick = () => guard(async () => {
-    const f = $("#tfile").files[0], magnet = $("#tmag").value.trim();
-    if (!f && !magnet) throw new Error("Paste a magnet link or choose a .torrent file");
-    const data = f ? await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); }) : null;
-    const kind = $("#tkind").value, item = $("#titem").value;
+    const files = [...$("#tfile").files], mags = files.length ? [] : magnets();
+    if (!files.length && !mags.length) throw new Error("Paste a magnet link or choose a .torrent file");
     $("#tgo").disabled = true;
     try {
+      if (files.length + mags.length > 1) {  // several (odds and ends): no title, they just download
+        let ok = 0; const bad = [];
+        for (const f of files) {
+          try { await api("/torrents", { method: "POST", body: { magnet: null, data: await read(f), filename: f.name, kind: null, item_id: null } }); ok++; }
+          catch (e) { bad.push(`${f.name}: ${e.message}`); }
+        }
+        for (const m of mags) {
+          try { await api("/torrents", { method: "POST", body: { magnet: m, data: null, filename: "", kind: null, item_id: null } }); ok++; }
+          catch (e) { bad.push(`${magnetName(m) || m.slice(0, 60)}: ${e.message}`); }
+        }
+        closeModal();
+        toast(`Added ${ok} torrent${ok === 1 ? "" : "s"}${bad.length ? `; ${bad.length} failed: ${bad.join("; ")}` : ""}`, !!bad.length);
+        location.hash = "#/activity/torrents"; route();
+        return;
+      }
+      const f = files[0], magnet = mags[0];
+      const data = f ? await read(f) : null;
+      const kind = $("#tkind").value, item = $("#titem").value;
       const r = await api("/torrents", { method: "POST", body: { magnet: f ? null : magnet, data, filename: f ? f.name : "", kind: kind || null, item_id: item ? +item : null } });
       closeModal();
       if (r.linked) toast(`Added and linked to ${r.linked.title} (${r.linked.quality})`);
