@@ -707,3 +707,11 @@ def test_mp3_fallback_off_and_turning_it_on_retries(env, monkeypatch):
               {"message": "Not in FLAC on Deezer", "wanted": 0, "folder": None})
     assert music.fill_with_mp3() == 2
     assert music.next_album() is not None
+
+
+def test_download_all_missing_without_following(env, monkeypatch):
+    _roots(env)
+    _fake(monkeypatch, ALBUMS)
+    st = asyncio.run(music.add_artist(10, "missing"))
+    assert not st["artist"]["monitored"]
+    assert {a["deezer_id"] for a in st["albums"] if a["state"] == "wanted"} == {101, 102}

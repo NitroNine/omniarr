@@ -1535,9 +1535,6 @@ async def music_search(term: str):
 @app.get("/api/music/discover")
 async def music_discover():
     out = []
-    mine = music.recent_releases()
-    if mine:
-        out.append({"title": "New from your artists", "items": mine})
     for title, fn in (("Deezer editors' picks", deezer.editors_picks), ("Top albums on Deezer", deezer.chart_albums)):
         try:
             out.append({"title": title, "items": music.annotate(await fn())})
@@ -1580,7 +1577,10 @@ class ArtistIn(BaseModel):
 @app.post("/api/music/artists")
 async def music_add_artist(body: ArtistIn):
     try:
-        return await music.add_artist(body.deezer_id, body.monitor)
+        r = await music.add_artist(body.deezer_id, body.monitor)
+        if body.monitor in ("all", "missing"):
+            asyncio.create_task(_job("music", music.process))
+        return r
     except Exception as e:  # noqa: BLE001
         _music_err(e)
 
