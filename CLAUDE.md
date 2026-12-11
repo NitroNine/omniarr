@@ -142,6 +142,7 @@ moved to local; this file carries the context over.
   if in the library, else when the album / song download finishes (`genre_of`: album's, else band's, else Deezer's stays). A folder shared with a
   removed album (other band) only gets this album's songs; two editions in one folder are tagged whole; the band's genre skips a folder where
   another edition has its own. Clearing leaves files as they are.
+  By folder (`PUT /api/music/folder/genre {path, genre}`, `music.set_folder_genre`, for albums Omniarr never downloaded; Theremin's long-press): an album folder is retagged whole, an artist folder = each album folder (skipping ones whose Omniarr album has its own genre) + loose files; a music or letter folder is refused (`_genre_dir`). Omniarr writes genres only when asked and when a download finishes (no schedule).
   Brendan's old Deemix container (/mnt/user/appdata/Deemix) isn't used by Omniarr.
 - **People** (2026-12-06, Brendan: "search names and see an entire list of movies and TV shows they've been on"; `#/people`, every user,
   `/api/people?q=`, `/api/people/{id}`, `metadata.search_people` / `metadata.person` → `person_credits`): TMDB combined credits, one entry
@@ -162,7 +163,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 263 tests
+.venv/bin/pytest -q                       # 264 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
