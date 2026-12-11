@@ -1562,6 +1562,7 @@ async function renderMusicArtist(deezerId, keepPick) {
       <h2>${esc(a.name)}</h2><p class="small muted">${a.albums ? `${a.albums} releases on Deezer` : ""}${a.fans ? ` · ${Number(a.fans).toLocaleString()} fans` : ""}</p>
       ${d.tracked ? (missing ? `<div class="toolbar"><button id="muall" title="One edition of each ${esc((d.types || ["album", "ep"]).map((t) => (MU_TYPES[t] || t).replace(/s$/, "").toLowerCase()).join(" / "))} not in your music folder; live albums left out">Download all missing (${missing})</button></div>` : "")
         : `<div class="toolbar"><button id="muadd" title="One edition of each album / EP not in your music folder; live albums left out">Download all missing albums</button></div>`}
+      ${muGenreField("muagenre", a.genre, "Deezer's", d.genre_choices, "Genre tag for every album of theirs that has no genre of its own: files in your library are retagged now, new downloads get it. Empty = Deezer's.")}
       <p class="small muted">Albums already in your music folders show as In library. Click an album to download it on its own.</p>
       <div class="toolbar">${picking ? `<button class="danger" id="murmsel" disabled>Remove selected</button><button id="mupickoff">Cancel</button>
           <span class="small muted">Tick the albums that aren't by ${esc(a.name)}.</span>`
@@ -1575,6 +1576,13 @@ async function renderMusicArtist(deezerId, keepPick) {
     $("#murmsel").onclick = () => muRemove(d.albums.filter((x, i) => MU.pick.has(i)), () => { MU.pick = null; renderMusicArtist(deezerId); });
     muPickCount();
   } else if ($("#mupickon")) $("#mupickon").onclick = () => { MU.pick = new Set(); renderMusicArtist(deezerId, true); };
+  $("#muagenre-save").onclick = () => guard(async () => {
+    const g = $("#muagenre").value.trim();
+    const r = await api(`/music/artist/${deezerId}/genre`, { method: "PUT", body: { genre: g } });
+    toast(!g ? "Genre cleared: new downloads keep Deezer's (files already tagged stay as they are)"
+      : `Genre ${g}${r.tagged ? `: retagged ${r.tagged} files in ${r.albums} album${r.albums === 1 ? "" : "s"}` : ""}`);
+    renderMusicArtist(deezerId);
+  });
   if (d.tracked) {
     if ($("#muall")) $("#muall").onclick = () => guard(async () => { $("#muall").disabled = true; await api("/music/artists/" + a.id, { method: "PUT", body: { want_all: true } }); toast("Downloading the missing albums, one at a time"); renderMusicArtist(deezerId); });
   } else {
@@ -1639,8 +1647,24 @@ async function muAlbum(a) {
     <div class="abbook">${d.cover_big || d.cover ? `<img src="${esc(d.cover_big || d.cover)}" alt="">` : ""}<div>
       <p><a href="#/music/artist/${d.artist_id}" onclick="closeModal()">${esc(d.artist || "")}</a></p>
       <p class="small muted">${esc([MU_TYPES[d.record_type] ? MU_TYPES[d.record_type].replace(/s$/, "") : d.record_type, d.release_date, d.label, d.genres.join(", "), `${d.tracks} tracks`, d.explicit ? "Explicit" : ""].filter(Boolean).join(" · "))}</p>
+      ${muGenreField("mubgenre", d.genre_tag, d.artist_genre ? `${d.artist_genre} (the band's)` : (d.genres.join(", ") || "Deezer's") + " (Deezer's)", d.genre_choices, "Genre tag for this album's songs: replaces Deezer's. If it's in your library the files are retagged now, else when it downloads. Empty = the band's genre, else Deezer's.")}
       <div class="add-ctrls">${btn}${d.state === "removed" ? "" : ` <button class="small danger" title="Not by this artist (Deezer mixes up artists with the same name): never download it" onclick="muRemove([window._mualb], () => { closeModal(); route(); })">Remove album</button>`}</div></div></div>
     <div class="table-wrap"><table>${d.track_list.map((t) => `<tr><td class="small muted">${multi ? t.disc + "-" : ""}${t.n}</td><td>${esc(t.title)}</td><td class="small muted">${secs(t.duration)}</td><td class="nowrap">${d.state === "have" && t.state !== "downloading" && t.state !== "queued" ? (t.state === "have" ? '<span class="small muted">✓</span>' : muSongCell("", 0, t.id)) : d.state === "downloading" || d.state === "wanted" ? "" : muSongCell(t.state, t.progress, t.id)}</td></tr>`).join("")}</table></div>`);
+  $("#mubgenre-save").onclick = () => muAlbumGenre(d.deezer_id);
+}
+// genre tag picked by hand (Deezer files a lot of rock & roll / punk as Alternative)
+function muGenreField(id, value, placeholder, choices, help) {
+  return `<div class="toolbar mu-genre" title="${esc(help)}"><label class="small muted" for="${id}">Genre</label>
+    <input id="${id}" list="${id}-list" value="${esc(value || "")}" placeholder="${esc(placeholder || "")}" maxlength="60" onkeydown="if (event.key === 'Enter') $('#${id}-save').click()">
+    <datalist id="${id}-list">${(choices || []).map((g) => `<option value="${esc(g)}">`).join("")}</datalist>
+    <button class="small" id="${id}-save">Save</button></div>`;
+}
+async function muAlbumGenre(deezerId) {
+  await guard(async () => {
+    const g = $("#mubgenre").value.trim();
+    const r = await api(`/music/album/${deezerId}/genre`, { method: "PUT", body: { genre: g } });
+    toast(r.uses ? `Genre ${r.uses}${r.tagged ? `: retagged ${r.tagged} files` : ""}` : "Genre cleared: Deezer's stays");
+  });
 }
 async function muGet(deezerId, btn) {
   btn.disabled = true;

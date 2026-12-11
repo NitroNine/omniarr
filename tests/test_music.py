@@ -715,3 +715,73 @@ def test_download_all_missing_without_following(env, monkeypatch):
     st = asyncio.run(music.add_artist(10, "missing"))
     assert not st["artist"]["monitored"]
     assert {a["deezer_id"] for a in st["albums"] if a["state"] == "wanted"} == {101, 102}
+
+
+def _genre(path):
+    from mutagen.flac import FLAC
+    return FLAC(str(path)).get("genre")
+
+
+def test_genre_for_band_and_album(env, monkeypatch):
+    """Deezer tags rock & roll as Alternative: a genre picked for the band retags its albums in the library and goes
+    on new downloads; an album's own genre wins; a folder shared by two same-title albums only gets its own songs."""
+    flac, _ = _roots(env)
+    _fake(monkeypatch, ALBUMS + [{"deezer_id": 106, "title": "You Can Do Anything", "record_type": "album", "release_date": "2008-05-05", "explicit": False, "tracks": 2}])
+    owned = flac / "Z" / "The Zutons" / "Tired of Hanging Around"
+    owned.mkdir(parents=True)
+    for n in ("01- Why Won't You Give Me Your Love", "02- Valerie"):
+        _flac(owned / f"{n}.flac", 100, 10_000_000)
+    from mutagen.flac import FLAC
+    t = FLAC(str(owned / "02- Valerie.flac")); t["genre"] = "Alternative"; t.save()
+    music.forget_index()
+    r = asyncio.run(music.set_artist_genre(10, "Rock & Roll"))  # not in Omniarr yet: added, owned albums found
+    assert r == {"genre": "Rock & Roll", "albums": 1, "tagged": 2}
+    assert _genre(owned / "02- Valerie.flac") == ["Rock & Roll"] and _genre(owned / "01- Why Won't You Give Me Your Love.flac") == ["Rock & Roll"]
+    assert asyncio.run(music.set_artist_genre(10, "Rock & Roll"))["tagged"] == 0  # already tagged: files left alone
+
+    r = asyncio.run(music.set_album_genre(103, "Punk Rock"))  # the album's own wins
+    assert r["uses"] == "Punk Rock" and r["tagged"] == 2 and _genre(owned / "02- Valerie.flac") == ["Punk Rock"]
+    asyncio.run(music.set_artist_genre(10, "Garage Rock"))  # the band's genre skips albums with their own
+    assert _genre(owned / "02- Valerie.flac") == ["Punk Rock"]
+    assert music.genres()[:3] == ["Garage Rock", "Punk Rock", "Rock & Roll"]  # picked ones first
+
+    # a new download gets the band's genre
+    db.save_settings({"deezer_arl": "secret-arl"})
+    monkeypatch.setattr(deemix, "available", lambda: None)
+
+    async def fake_download(url, dest, quality, on_progress, key="", artist_folder=True):
+        d = os.path.join(dest, *(["The Zutons"] if artist_folder else []), "You Can Do Anything")
+        os.makedirs(d, exist_ok=True)
+        for i in (1, 2):
+            _flac(os.path.join(d, f"0{i}- Track {i}.flac"), 100, 10_000_000)
+        return []
+    monkeypatch.setattr(deemix, "download", fake_download)
+    asyncio.run(music.add_album(106))
+    _drain()
+    row = db.one("SELECT * FROM music_albums WHERE deezer_id=106")
+    assert row["folder"]
+    assert _genre(os.path.join(row["folder"], "01- Track 1.flac")) == ["Garage Rock"]
+
+    # clearing the album's genre falls back to the band's
+    r = asyncio.run(music.set_album_genre(103, ""))
+    assert r["genre"] is None and r["uses"] == "Garage Rock" and _genre(owned / "02- Valerie.flac") == ["Garage Rock"]
+
+
+def test_genre_only_tags_own_songs_in_shared_folder(env, monkeypatch, tmp_path):
+    folder = tmp_path / "Fuckface"
+    folder.mkdir()
+    for n in ("01- Transmuter", "02- One to Zero"):
+        _flac(folder / f"{n}.flac", 100, 10_000_000)
+    assert music.write_genre(str(folder), "Punk Rock", {"onetozero"}) == 1
+    assert _genre(folder / "02- One to Zero.flac") == ["Punk Rock"] and not _genre(folder / "01- Transmuter.flac")
+    assert music.write_genre(str(folder / "nope"), "Punk Rock") == 0
+
+
+def test_genre_api(client, env, monkeypatch):
+    _roots(env)
+    _fake(monkeypatch, ALBUMS)
+    r = client.put("/api/music/artist/10/genre", json={"genre": "  Punk   Rock "})
+    assert r.status_code == 200 and r.json()["genre"] == "Punk Rock"
+    r = client.put("/api/music/album/104/genre", json={"genre": "Rock & Roll"})
+    assert r.status_code == 200 and r.json()["uses"] == "Rock & Roll"
+    assert db.one("SELECT genre FROM music_albums WHERE deezer_id=104")["genre"] == "Rock & Roll"
