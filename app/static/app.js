@@ -23,7 +23,7 @@ function groupVersions(rows, key) {
 async function api(path, opts = {}) {
   const o = { headers: { "Content-Type": "application/json" }, ...opts };
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
-  const r = await fetch("/api" + path, o);
+  const r = await fetch("api" + path, o);
   let data = null;
   try { data = await r.json(); } catch { /* empty */ }
   if (r.status === 401 && data && data.login) { ME = null; renderAuth("login"); }
@@ -119,6 +119,7 @@ async function checkBanner() {
   const s = await api("/settings").catch(() => null);
   settingsCache = s;
   const msgs = [];
+  if (st && st.standby) msgs.push("Standby copy: nothing downloads, imports or gets added here on its own (OMNIARR_STANDBY).");
   if (st && !st.trash_loaded) msgs.push('TRaSH Guides data not downloaded yet — <a href="#/settings">Settings → Profiles</a> → "Sync TRaSH Guides now".');
   if (s && !s.tmdb_api_key) msgs.push('Add your free TMDB API key in <a href="#/settings">Settings → Metadata</a> — it powers movies, TV and the Streaming tab.');
   if (s && s.download_client === "builtin") {
@@ -2052,12 +2053,12 @@ async function renderBackup(el) {
     indexers, Usenet servers, users, requests, download history, the blocklist, and NZBGet's queue so unfinished downloads carry on.
     It does <b>not</b> hold the video files themselves. Those stay in your media share; copy that share to the new server separately.</p>
     <p class="small muted">The file contains your indexer API keys and Usenet password, so keep it somewhere private.</p>
-    <div class="toolbar"><a href="/api/backup" download><button class="primary">Download backup</button></a><button id="bknow">Save a backup on the server now</button></div>
+    <div class="toolbar"><a href="api/backup" download><button class="primary">Download backup</button></a><button id="bknow">Save a backup on the server now</button></div>
     <h3>Saved on the server</h3>
     <p class="small muted">Omniarr saves one automatically every day in <code>/config/backups</code> (your appdata folder) and keeps the last 7.
     Before a restore it also saves what it's replacing, as <i>before-restore-…</i>.</p>
     ${list.length ? `<div class="table-wrap"><table><tr><th>File</th><th>Made</th><th>Size</th><th></th></tr>${list.map((b) => `<tr><td>${esc(b.name)}</td><td class="small">${esc(b.created)}</td><td class="small">${size(b.size)}</td>
-      <td><a href="/api/backups/${encodeURIComponent(b.name)}" download><button class="small">Download</button></a></td></tr>`).join("")}</table></div>` : '<p class="muted">None yet.</p>'}
+      <td><a href="api/backups/${encodeURIComponent(b.name)}" download><button class="small">Download</button></a></td></tr>`).join("")}</table></div>` : '<p class="muted">None yet.</p>'}
     <h3>Restore</h3>
     <p>On the new server: install Omniarr with the same folder mappings (<code>/data</code> for media, <code>/downloads</code>) and
     the media copied over, sign in, then restore the backup here. Everything in this Omniarr is replaced by the backup's contents,
@@ -2070,7 +2071,7 @@ async function renderBackup(el) {
     if (!await ask(`Replace everything in this Omniarr with the backup ${f.name}?\n\nWhat's here now is saved first as a before-restore backup.`)) return;
     $("#rsgo").disabled = true; $("#rsprog").textContent = "Restoring…";
     try {
-      const r = await fetch("/api/restore", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
+      const r = await fetch("api/restore", { method: "POST", headers: { "Content-Type": "application/zip" }, body: f });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.detail || r.statusText);
       const c = d.counts || {};
@@ -2615,7 +2616,7 @@ async function refreshBadge() {
   $("#reqbadge").textContent = n ? String(n) : "";
 }
 async function boot() {
-  const st = await fetch("/api/auth/status").then((r) => r.json()).catch(() => ({}));
+  const st = await fetch("api/auth/status").then((r) => r.json()).catch(() => ({}));
   if (st.setup_needed) return renderAuth("setup");
   if (!st.user) return renderAuth("login");
   ME = st.user;

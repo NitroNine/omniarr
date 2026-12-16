@@ -31,6 +31,12 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 _running: dict[str, bool] = {}
 _last_run: dict[str, float] = {}
 
+# Standby copy (2026-12-16, the owner: a copy of Tower's Omniarr on Ultra.cc, "paused: nothing downloads"): with
+# OMNIARR_STANDBY=1 nothing that downloads, imports or adds titles runs on its own (and the built-in NZBGet /
+# qBittorrent aren't started). Metadata refreshes, TRaSH sync and the daily database backup still run.
+STANDBY = os.environ.get("OMNIARR_STANDBY", "").strip().lower() in ("1", "true", "yes", "on")
+STANDBY_SKIP = {"downloader", "torrent", "downloads", "rss", "missing", "music", "music_refresh", "hallmark"}
+
 
 async def _job(name: str, coro_fn):
     if _running.get(name):
@@ -90,6 +96,8 @@ async def scheduler():
             await asyncio.sleep(2)
             continue
         for name, every, fn in jobs:
+            if STANDBY and name in STANDBY_SKIP:
+                continue
             resume = name == "missing" and newznab.resume_at and now >= newznab.resume_at  # held searches go now
             if resume:
                 newznab.resume_at = 0.0
@@ -106,12 +114,13 @@ async def lifespan(_app: FastAPI):
     auth.bootstrap_from_env()
     trash.ensure_loaded()
     try:
-        await downloader.ensure()
+        if not STANDBY:
+            await downloader.ensure()
     except Exception as e:  # noqa: BLE001
         log.warning("Built-in downloader didn't start: %s", e)
     mediaserver.set_loop(asyncio.get_running_loop())
     task = asyncio.create_task(scheduler())
-    log.info("Omniarr started — config dir %s", db.CONFIG_DIR)
+    log.info("Omniarr started — config dir %s%s", db.CONFIG_DIR, " (standby: nothing downloads)" if STANDBY else "")
     yield
     task.cancel()
     await asyncio.to_thread(downloader.stop)
@@ -1873,6 +1882,7 @@ def del_blocklist(bid: int):
 @app.get("/api/status")
 def status():
     return {
+        "standby": STANDBY,
         "trash_loaded": trash.ensure_loaded().loaded,
         "trash_synced": (db.one("SELECT value FROM settings WHERE key='_trash_synced'") or {}).get("value"),
         "tasks": {k: {"running": _running.get(k, False), "last_run": v} for k, v in _last_run.items()},
@@ -1950,4 +1960,10 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/{path:path}")
 def spa(path: str):
+    # The page's own links are relative (static/…, api/…) so it also works under a path (Ultra.cc's /omniarr/,
+    # 2026-12-16); any other address goes back to the start page with a relative redirect (hash routes do the rest).
+    if path.startswith("api/"):
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    if path:
+        return Response(status_code=307, headers={"Location": "./" + "../" * path.count("/")})
     return FileResponse(os.path.join(STATIC, "index.html"))

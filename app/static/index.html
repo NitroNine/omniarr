@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Omniarr</title>
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="static/style.css">
 <script>
   // apply the saved theme before first paint so the page never flashes the wrong colours
   try { var t = localStorage.getItem("omniarr-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
@@ -13,7 +13,7 @@
 </head>
 <body class="logged-out">
 <header>
-  <div class="brand"><img src="/static/icon.svg" alt=""> Omniarr</div>
+  <div class="brand"><img src="static/icon.svg" alt=""> Omniarr</div>
   <nav>
     <a href="#/add" data-tab="add">Add</a>
     <a href="#/movies" data-tab="movies">Movies</a>
@@ -43,6 +43,6 @@
 <main id="view"></main>
 <div id="modal" class="hidden"><div class="modal-body"></div></div>
 <div id="toast"></div>
-<script src="/static/app.js"></script>
+<script src="static/app.js"></script>
 </body>
 </html>

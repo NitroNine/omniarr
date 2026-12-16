@@ -184,3 +184,19 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
 - Doesn't want paid dependencies (hence TMDB for TV).
 - Searches use Usenet + NZBGet only. Torrents only by hand (2026-11-24, the owner): built-in qBittorrent (`qbittorrent-nox` from Debian, `services/qbittorrent.py`, Web API on 127.0.0.1:16790, profile `/config/qbittorrent`, saves to `/data/torrents`, port 6882), linked to a title by a `downloads` row with `torrent_hash` (`torrents.py`); Add torrent takes several .torrent files or magnet lines at once (2026-12-11, the owner: for odds and ends), added unlinked; finished ones import by hardlink (`importer.TRANSFER_MODE`) and keep seeding.
 - After each movie/episode import the media server scans that title's folder (`services/mediaserver.py`, Settings → Media server; 2026-11-24, the owner's request: Silo only scans nightly at 02:00). Silo: `POST /api/v2/scan {library_id, path}` with `Authorization: Bearer sa_…`; Jellyfin/Emby: `/Library/Media/Updated`. Also after moves (Christmas folder, 1080p ↔ 4K: old folder sent as Deleted, new as Created), deletes with files and renames (2026-12-02, like Sonarr/Radarr Connect; `mediaserver.scan(paths, deleted)`, `scan_soon` works from worker threads via `set_loop`). Tower uses Emby (http://<tower-ip>:8096, mapping /data → /mnt) since 2026-12-02; Silo is gone.
+
+## Standby copy on Ultra.cc (2026-12-16, the owner: "install Omniarr on ultra.cc as well, the same way you installed Theremin"; he chose a paused standby copy with Tower's settings)
+- `OMNIARR_STANDBY=1` (`main.STANDBY`): the scheduler skips `STANDBY_SKIP` (downloader, torrent, downloads/import, rss,
+  missing, music, music_refresh, hallmark) and the built-in NZBGet isn't started; metadata refreshes, TRaSH sync and the
+  daily DB backup still run; `/api/status` says `standby` and the banner shows it. Off by default (Tower unchanged).
+- The page's links are relative (`static/…`, `api/…`) so it works under a path; `spa()` sends any other address back to
+  the start page with a relative 307 (unknown `api/…` = 404). Tested at /omniarr on Ultra.cc; 264 tests passed (on Ultra,
+  Python 3.13, since the Mac's .venv points at a removed python3.14).
+- Ultra.cc box `<user>@<ultra-host>` (from Tower: `ssh -i /boot/config/ssh/backup/ultra -o
+  UserKnownHostsFile=/boot/config/ssh/backup/known_hosts …`), no Docker/root: `~/omniarr/app` + `venv` (requirements.txt),
+  tools copied from Tower's image (`~/omniarr/tools/deemix/deemix.cjs`, `tools/nzbget`), config `~/omniarr/config`
+  (Tower's DB snapshot via sqlite3 backup + trash, artistpics, deemix; 2026-12-16), TMDB key + TZ in
+  `~/omniarr/omniarr.env` (600), user service `omniarr.service` (uvicorn 127.0.0.1:42816, log `~/omniarr/omniarr.log`),
+  nginx `~/.apps/nginx/proxy.d/omniarr.conf` → https://<ultra-host>/omniarr/. Same login as Tower's.
+  Settings still name Tower's container folders (/data, /music, /downloads): set real Ultra folders before taking over.
+  No qBittorrent binary there (Ultra offers its own qBittorrent app).
