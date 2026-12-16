@@ -186,9 +186,12 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
 - After each movie/episode import the media server scans that title's folder (`services/mediaserver.py`, Settings → Media server; 2026-11-24, the owner's request: Silo only scans nightly at 02:00). Silo: `POST /api/v2/scan {library_id, path}` with `Authorization: Bearer sa_…`; Jellyfin/Emby: `/Library/Media/Updated`. Also after moves (Christmas folder, 1080p ↔ 4K: old folder sent as Deleted, new as Created), deletes with files and renames (2026-12-02, like Sonarr/Radarr Connect; `mediaserver.scan(paths, deleted)`, `scan_soon` works from worker threads via `set_loop`). Tower uses Emby (http://<tower-ip>:8096, mapping /data → /mnt) since 2026-12-02; Silo is gone.
 
 ## Standby copy on Ultra.cc (2026-12-16, the owner: "install Omniarr on ultra.cc as well, the same way you installed Theremin"; he chose a paused standby copy with Tower's settings)
-- `OMNIARR_STANDBY=1` (`main.STANDBY`): the scheduler skips `STANDBY_SKIP` (downloader, torrent, downloads/import, rss,
-  missing, music, music_refresh, hallmark) and the built-in NZBGet isn't started; metadata refreshes, TRaSH sync and the
-  daily DB backup still run; `/api/status` says `standby` and the banner shows it. Off by default (Tower unchanged).
+- `OMNIARR_STANDBY=1` (`main.STANDBY`): the scheduler skips `STANDBY_SKIP` (torrent, rss, missing, music, music_refresh,
+  hallmark): nothing is searched for or grabbed on its own. Manual downloads work (2026-12-16, the owner chose "only what I
+  add by hand"): the built-in NZBGet runs and the `downloads` job imports, so Add / Search / Upload NZB download there.
+  Metadata refreshes, TRaSH sync and the daily DB backup still run; `/api/status` says `standby` and the banner shows it.
+  Off by default (Tower unchanged). `OMNIARR_NZBGET_PORT` moves NZBGet's control port off 16789 (shared box: Ultra.cc
+  gives free ports with `app-ports free`; Omniarr there uses 17809).
 - The page's links are relative (`static/…`, `api/…`) so it works under a path; `spa()` sends any other address back to
   the start page with a relative 307 (unknown `api/…` = 404). Tested at /omniarr on Ultra.cc; 264 tests passed (on Ultra,
   Python 3.13, since the Mac's .venv points at a removed python3.14).
@@ -198,5 +201,7 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
   (Tower's DB snapshot via sqlite3 backup + trash, artistpics, deemix; 2026-12-16), TMDB key + TZ in
   `~/omniarr/omniarr.env` (600), user service `omniarr.service` (uvicorn 127.0.0.1:42816, log `~/omniarr/omniarr.log`),
   nginx `~/.apps/nginx/proxy.d/omniarr.conf` → https://<ultra-host>/omniarr/. Same login as Tower's.
-  Settings still name Tower's container folders (/data, /music, /downloads): set real Ultra folders before taking over.
+  Its settings (2026-12-16): root_movies ~/media/Movies, root_tv ~/media/TV Shows, christmas_folder ~/media/Christmas Movies
+  (Ultra's Jellyfin), download_dir ~/downloads; `OMNIARR_NZBGET_PORT=17809` in omniarr.env. NZBGet's free space there is the
+  shared disk (6 TB), not the 3.7 TB quota (`quota -s`), so the grab space check doesn't see the quota.
   No qBittorrent binary there (Ultra offers its own qBittorrent app).

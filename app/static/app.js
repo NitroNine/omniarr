@@ -119,7 +119,7 @@ async function checkBanner() {
   const s = await api("/settings").catch(() => null);
   settingsCache = s;
   const msgs = [];
-  if (st && st.standby) msgs.push("Standby copy: nothing downloads, imports or gets added here on its own (OMNIARR_STANDBY).");
+  if (st && st.standby) msgs.push("Standby copy: nothing is searched for or grabbed here on its own (no RSS or automatic searches); what you add, search or upload by hand downloads (OMNIARR_STANDBY).");
   if (st && !st.trash_loaded) msgs.push('TRaSH Guides data not downloaded yet — <a href="#/settings">Settings → Profiles</a> → "Sync TRaSH Guides now".');
   if (s && !s.tmdb_api_key) msgs.push('Add your free TMDB API key in <a href="#/settings">Settings → Metadata</a> — it powers movies, TV and the Streaming tab.');
   if (s && s.download_client === "builtin") {

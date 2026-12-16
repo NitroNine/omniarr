@@ -31,11 +31,12 @@ STATIC = os.path.join(os.path.dirname(__file__), "static")
 _running: dict[str, bool] = {}
 _last_run: dict[str, float] = {}
 
-# Standby copy (2026-12-16, the owner: a copy of Tower's Omniarr on Ultra.cc, "paused: nothing downloads"): with
-# OMNIARR_STANDBY=1 nothing that downloads, imports or adds titles runs on its own (and the built-in NZBGet /
-# qBittorrent aren't started). Metadata refreshes, TRaSH sync and the daily database backup still run.
+# Standby copy (2026-12-16, the owner: a copy of Tower's Omniarr on Ultra.cc): with OMNIARR_STANDBY=1 nothing is
+# searched for, grabbed or added on its own (no RSS, backlog search, music, Hallmark) and qBittorrent isn't started.
+# What you add, search or upload by hand still downloads (the owner, 2026-12-16, option 1): the built-in NZBGet runs
+# and finished downloads are imported. Metadata refreshes, TRaSH sync and the daily database backup still run.
 STANDBY = os.environ.get("OMNIARR_STANDBY", "").strip().lower() in ("1", "true", "yes", "on")
-STANDBY_SKIP = {"downloader", "torrent", "downloads", "rss", "missing", "music", "music_refresh", "hallmark"}
+STANDBY_SKIP = {"torrent", "rss", "missing", "music", "music_refresh", "hallmark"}
 
 
 async def _job(name: str, coro_fn):
@@ -114,13 +115,12 @@ async def lifespan(_app: FastAPI):
     auth.bootstrap_from_env()
     trash.ensure_loaded()
     try:
-        if not STANDBY:
-            await downloader.ensure()
+        await downloader.ensure()
     except Exception as e:  # noqa: BLE001
         log.warning("Built-in downloader didn't start: %s", e)
     mediaserver.set_loop(asyncio.get_running_loop())
     task = asyncio.create_task(scheduler())
-    log.info("Omniarr started — config dir %s%s", db.CONFIG_DIR, " (standby: nothing downloads)" if STANDBY else "")
+    log.info("Omniarr started — config dir %s%s", db.CONFIG_DIR, " (standby: only what is added by hand downloads)" if STANDBY else "")
     yield
     task.cancel()
     await asyncio.to_thread(downloader.stop)

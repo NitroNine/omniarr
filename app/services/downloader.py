@@ -21,7 +21,7 @@ log = logging.getLogger("omniarr.downloader")
 
 APP_DIR = os.environ.get("OMNIARR_NZBGET_DIR", "/opt/nzbget")
 DOWNLOADS_MOUNT = os.environ.get("OMNIARR_DOWNLOADS", "/downloads")  # the template's Downloads path
-PORT = 16789  # inside the container only; never published
+PORT = int(os.environ.get("OMNIARR_NZBGET_PORT") or 16789)  # 127.0.0.1 only; never published (Ultra.cc: a free app port)
 USERNAME = "omniarr"
 
 _proc: subprocess.Popen | None = None
