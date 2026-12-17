@@ -32,11 +32,11 @@ _running: dict[str, bool] = {}
 _last_run: dict[str, float] = {}
 
 # Standby copy (2026-12-16, the owner: a copy of Tower's Omniarr on Ultra.cc): with OMNIARR_STANDBY=1 nothing is
-# searched for, grabbed or added on its own (no RSS, backlog search, music, Hallmark) and qBittorrent isn't started.
-# What you add, search or upload by hand still downloads (the owner, 2026-12-16, option 1): the built-in NZBGet runs
-# and finished downloads are imported. Metadata refreshes, TRaSH sync and the daily database backup still run.
+# searched for, grabbed or added on its own (no RSS, backlog search, music, Hallmark). What you add, search or upload
+# by hand still downloads (the owner, 2026-12-16, option 1): the built-in NZBGet (and qBittorrent, torrents being by hand
+# anyway, 2026-12-17) run and finished downloads are imported. Metadata refreshes, TRaSH sync and the daily database backup still run.
 STANDBY = os.environ.get("OMNIARR_STANDBY", "").strip().lower() in ("1", "true", "yes", "on")
-STANDBY_SKIP = {"torrent", "rss", "missing", "music", "music_refresh", "hallmark"}
+STANDBY_SKIP = {"rss", "missing", "music", "music_refresh", "hallmark"}
 
 
 async def _job(name: str, coro_fn):

@@ -186,7 +186,7 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
 - After each movie/episode import the media server scans that title's folder (`services/mediaserver.py`, Settings → Media server; 2026-11-24, the owner's request: Silo only scans nightly at 02:00). Silo: `POST /api/v2/scan {library_id, path}` with `Authorization: Bearer sa_…`; Jellyfin/Emby: `/Library/Media/Updated`. Also after moves (Christmas folder, 1080p ↔ 4K: old folder sent as Deleted, new as Created), deletes with files and renames (2026-12-02, like Sonarr/Radarr Connect; `mediaserver.scan(paths, deleted)`, `scan_soon` works from worker threads via `set_loop`). Tower uses Emby (http://<tower-ip>:8096, mapping /data → /mnt) since 2026-12-02; Silo is gone.
 
 ## Standby copy on Ultra.cc (2026-12-16, the owner: "install Omniarr on ultra.cc as well, the same way you installed Theremin"; he chose a paused standby copy with Tower's settings)
-- `OMNIARR_STANDBY=1` (`main.STANDBY`): the scheduler skips `STANDBY_SKIP` (torrent, rss, missing, music, music_refresh,
+- `OMNIARR_STANDBY=1` (`main.STANDBY`): the scheduler skips `STANDBY_SKIP` (rss, missing, music, music_refresh,
   hallmark): nothing is searched for or grabbed on its own. Manual downloads work (2026-12-16, the owner chose "only what I
   add by hand"): the built-in NZBGet runs and the `downloads` job imports, so Add / Search / Upload NZB download there.
   Metadata refreshes, TRaSH sync and the daily DB backup still run; `/api/status` says `standby` and the banner shows it.
@@ -204,4 +204,10 @@ for real yet, and the Docker image has never been built (the web sandbox couldn'
   Its settings (2026-12-16): root_movies ~/media/Movies, root_tv ~/media/TV Shows, christmas_folder ~/media/Christmas Movies
   (Ultra's Jellyfin), download_dir ~/downloads; `OMNIARR_NZBGET_PORT=17809` in omniarr.env. NZBGet's free space there is the
   shared disk (6 TB), not the 3.7 TB quota (`quota -s`), so the grab space check doesn't see the quota.
-  No qBittorrent binary there (Ultra offers its own qBittorrent app).
+  qBittorrent there (2026-12-17, the owner): userdocs/qbittorrent-nox-static 5.3.1 (one static file) at
+  `~/omniarr/tools/qbittorrent/qbittorrent-nox` (`OMNIARR_QBITTORRENT`), Web API port `OMNIARR_QBITTORRENT_PORT=42817`,
+  settings torrent_port 42818, torrent_dir ~/downloads/torrents (same disk as ~/media, so imports hardlink). Standby runs it
+  (torrents are only ever added by hand). Tested with a Debian netinst torrent (~30 MB/s, then deleted).
+  Everything Omniarr runs lives in `~/omniarr/tools` (2026-12-17, the owner: "everything in omniarr built into it"): nzbget
+  (with unrar/7za), qbittorrent, deemix, node (own copy of Node 22, first on the service's PATH). Only mediainfo/ffprobe
+  come from Ultra's system (/usr/bin).

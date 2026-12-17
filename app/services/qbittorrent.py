@@ -25,7 +25,7 @@ from .. import db
 log = logging.getLogger("omniarr.torrent")
 
 BINARY = os.environ.get("OMNIARR_QBITTORRENT", "/usr/bin/qbittorrent-nox")
-PORT = 16790  # Web API, inside the container only
+PORT = int(os.environ.get("OMNIARR_QBITTORRENT_PORT") or 16790)  # Web API, 127.0.0.1 only (Ultra.cc: a free app port)
 CATEGORY = "omniarr"
 DONE_STATES = {"uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "forcedUP"}
 
