@@ -81,8 +81,8 @@ moved to local; this file carries the context over.
   guessed from the release name (or picked), episodes mapped from SxxEyy; goes through `search.grab(nzb=…)` and normal import.
   A **.zip of .nzb files** (2026-12-18, the owner) is opened server-side (`manual_nzb.add_zip`: every .nzb at any depth, ≤500 files / 500 MB unpacked, each ≤50 MB) and each goes through `add` on its own with the chosen type; one bad .nzb doesn't stop the rest, a full disk does.
   Type **Other** (2026-11-30, the owner): any .nzb, no title: `manual_nzb.add_other` → NZBGet category `nzbget_category_other`
-  (default `other`, a built-in category) → `downloads.kind='other'`; when NZBGet finishes the importer only marks it
-  `completed` ("Saved in …") and leaves the files in completed/other/; failures aren't blocklisted or searched.
+  (default `other`, a built-in category) → `downloads.kind='other'`; when NZBGet finishes the importer marks it
+  `completed` ("Saved in …") and moves what's in the release folder loose into completed/other/ (`importer.flatten_other`, 2026-12-18, the owner: no folder per download; clashing names get " (2)"); failures aren't blocklisted or searched.
 - **Backup / restore** (`app/backup.py`, Settings → Backup): .zip = SQLite online-backup snapshot of omniarr.db +
   NZBGet queue + manifest; daily auto backup to /config/backups (keep 7); restore stops NZBGet, saves
   `before-restore-*.zip`, swaps the DB (migrations run), the scheduler pauses meanwhile (`backup.restoring`). Media not included.

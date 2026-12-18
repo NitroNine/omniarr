@@ -51,6 +51,36 @@ def discard_fake(src: str) -> None:
                     pass
 
 
+def _free_name(folder: str, name: str) -> str:
+    """`name` in `folder`, or "stem (2).ext", "stem (3).ext" … if that's taken."""
+    stem, ext = os.path.splitext(name) if not os.path.isdir(os.path.join(folder, name)) else (name, "")
+    n, out = 1, name
+    while os.path.lexists(os.path.join(folder, out)):
+        n += 1
+        out = f"{stem} ({n}){ext}"
+    return out
+
+
+def flatten_other(src: str) -> str:
+    """An Other download's release folder (completed/<other category>/<release>) is emptied into
+    completed/<other category>/ and removed (2026-12-18, the owner: no folder per download). What's inside
+    moves up as it is (a subfolder stays a subfolder); a clashing name gets " (2)". Returns where the
+    files are now; anything that can't be moved leaves the release folder in place."""
+    src = src.rstrip("/")
+    parent = os.path.dirname(src)
+    cat = db.setting("nzbget_category_other") or "other"
+    if not src or not os.path.isdir(src) or os.path.basename(parent) != cat:
+        return src  # not a release folder inside the other category's folder: leave it
+    try:
+        for name in sorted(os.listdir(src)):
+            shutil.move(os.path.join(src, name), os.path.join(parent, _free_name(parent, name)))
+        os.rmdir(src)
+    except OSError as e:
+        db.log(f"Couldn't move the files of {src} up into {parent}: {e}", "warn")
+        return src if os.path.isdir(src) else parent
+    return parent
+
+
 def map_path(path: str) -> str:
     s = db.get_settings()
     src, dst = s.get("remote_path_from") or "", s.get("remote_path_to") or ""
@@ -366,8 +396,9 @@ async def process_downloads() -> None:
         st = h.get("Status", "")
         if st.startswith("SUCCESS"):
             src = map_path(h.get("FinalDir") or h.get("DestDir") or "")
-            if dl["kind"] == "other":  # manual download: the files stay where NZBGet put them
+            if dl["kind"] == "other":  # manual download: no import, the files go loose into completed/<other>/
                 downloader.remove_nzb_copy(h.get("NZBFilename") or "")
+                src = flatten_other(src)
                 db.ex("UPDATE downloads SET status='completed', progress=100, dest_dir=?, message=?, "
                       "updated=datetime('now') WHERE id=?", (src, f"Saved in {src}", dl["id"]))
                 db.log(f"Manual download finished: {dl['release_title']} is in {src}")

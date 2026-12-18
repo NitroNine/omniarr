@@ -107,7 +107,8 @@ GAME = NZB.replace(b"Heat.1995.1080p.BluRay.x264-AMIABLE", b"Some.Game.v1.2-GRP"
 
 
 def test_other_upload_downloads_and_leaves_files(env, sent, monkeypatch, tmp_path):
-    """Other: any .nzb, no title needed; when NZBGet is done the files stay put (no import, no cleanup)."""
+    """Other: any .nzb, no title needed; when NZBGet is done the files move loose into completed/other/
+    (no import), the release folder goes, a clashing name gets " (2)"."""
     from app import importer
     r = asyncio.run(manual_nzb.add("game.nzb", GAME, "other"))
     assert r["title"] == "Some.Game.v1.2-GRP" and sent[0]["cat"] == "other" and sent[0]["nzb"] == GAME
@@ -117,6 +118,10 @@ def test_other_upload_downloads_and_leaves_files(env, sent, monkeypatch, tmp_pat
     done = tmp_path / "completed" / "other" / "Some.Game.v1.2-GRP"
     done.mkdir(parents=True)
     (done / "setup.exe").write_bytes(b"x")
+    (done / "docs").mkdir()
+    (done / "docs" / "readme.txt").write_bytes(b"r")
+    other = done.parent
+    (other / "setup.exe").write_bytes(b"older")  # an earlier download's file with the same name
 
     async def call(method, *params):
         if method == "listgroups":
@@ -128,8 +133,11 @@ def test_other_upload_downloads_and_leaves_files(env, sent, monkeypatch, tmp_pat
     monkeypatch.setattr(nzbget, "call", call)
     asyncio.run(importer.process_downloads())
     dl = db.one("SELECT * FROM downloads")
-    assert dl["status"] == "completed" and dl["dest_dir"] == str(done) and str(done) in dl["message"]
-    assert (done / "setup.exe").exists()
+    assert dl["status"] == "completed" and dl["dest_dir"] == str(other) and str(other) in dl["message"]
+    assert not done.exists() and (other / "setup.exe").read_bytes() == b"older"
+    assert (other / "setup (2).exe").read_bytes() == b"x" and (other / "docs" / "readme.txt").exists()
+    from app import importer as imp
+    assert imp.flatten_other(str(tmp_path / "elsewhere")) == str(tmp_path / "elsewhere")  # not under other/
     with pytest.raises(ValueError):
         asyncio.run(importer.retry_import(dl["id"]))
 
