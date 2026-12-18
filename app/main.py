@@ -1467,7 +1467,7 @@ async def restore_backup(request: Request):
 
 class NzbIn(BaseModel):
     name: str
-    data: str  # the .nzb file, base64
+    data: str  # the .nzb file (or a .zip of .nzb files), base64
     kind: str
     item_id: int | None = None
 
@@ -1476,6 +1476,8 @@ class NzbIn(BaseModel):
 async def upload_nzb(body: NzbIn):
     try:
         nzb = base64.b64decode(body.data, validate=False)
+        if manual_nzb.is_zip(nzb):
+            return await manual_nzb.add_zip(nzb, body.kind, body.item_id)
         return await manual_nzb.add(body.name, nzb, body.kind, body.item_id)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None

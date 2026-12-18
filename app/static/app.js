@@ -1755,10 +1755,10 @@ function dur(sec) {
 // Other = any .nzb, downloaded and left in the downloader's completed folder ----
 async function nzbUpload() {
   modal(`<h2>Upload NZB</h2><div class="form" id="nzbf">
-    <label>NZB file(s)</label><input type="file" id="nzbfile" accept=".nzb,application/x-nzb" multiple>
+    <label>NZB file(s)</label><input type="file" id="nzbfile" accept=".nzb,.zip,application/x-nzb,application/zip" multiple>
     <label>Type</label><select id="nzbkind"><option value="movie">Movie</option><option value="tv">TV</option><option value="other">Other (just download it)</option></select>
     <label id="nzbiteml">Title</label><select id="nzbitem"><option value="">Detect from file name</option></select>
-    <span></span><div id="nzbguess" class="small muted">Choose a file. Its name decides the title, version (1080p or 4K) and episodes; the title must already be in your library.</div>
+    <span></span><div id="nzbguess" class="small muted">Choose .nzb files, or a .zip of .nzb files. Each name decides the title, version (1080p or 4K) and episodes; the title must already be in your library.</div>
     <span></span><div class="toolbar"><button class="primary" id="nzbgo">Download</button><button onclick="closeModal()">Cancel</button><span class="small muted" id="nzbprog"></span></div></div>`);
   const lists = {};
   const fill = async () => {
@@ -1775,6 +1775,7 @@ async function nzbUpload() {
     const files = [...$("#nzbfile").files], kind = $("#nzbkind").value, el = $("#nzbguess");
     if (!files.length || $("#nzbitem").value || kind === "other") return;
     const rows = await Promise.all(files.map(async (f) => {
+      if (/\.zip$/i.test(f.name)) return `${esc(f.name)} → each .nzb inside is matched by its own name`;
       const g = await api(`/nzb/guess?kind=${kind}&name=${encodeURIComponent(f.name)}`).catch(() => ({}));
       const it = g.item_id && (lists[kind] || []).find((r) => r.id === g.item_id);
       return `${esc(f.name)} → ${it ? `<b>${esc(it.title)}</b> · ${TIER_LABEL[it.tier]}` : '<span class="rej">not recognised, pick the title</span>'}`;
@@ -1797,12 +1798,14 @@ async function nzbUpload() {
       const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = rej; r.readAsDataURL(f); });
       try {
         const r = await api("/nzb", { method: "POST", body: { name: f.name, data, kind, item_id: item ? +item : null } });
-        ok.push(r.quality ? `${r.title} (${r.quality})` : r.title);
+        const label = (x) => x.quality ? `${x.title} (${x.quality})` : x.title;
+        if (r.zip) { ok.push(...r.items.map(label)); bad.push(...r.errors.map((e) => `${f.name} › ${e}`)); }
+        else ok.push(label(r));
       } catch (e) { bad.push(`${f.name}: ${e.message}`); }
     }
     $("#nzbgo").disabled = false; $("#nzbprog").textContent = "";
     if (bad.length) { $("#nzbguess").innerHTML = (ok.length ? `Sent: ${ok.map(esc).join(", ")}<br>` : "") + bad.map((b) => `<span class="rej">${esc(b)}</span>`).join("<br>"); return; }
-    closeModal(); toast(`Sent to the downloader: ${ok.join(", ")}`); renderActivity("queue");
+    closeModal(); toast(ok.length > 5 ? `Sent ${ok.length} downloads to the downloader` : `Sent to the downloader: ${ok.join(", ")}`); renderActivity("queue");
   });
   await fill();
 }

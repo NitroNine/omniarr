@@ -161,3 +161,43 @@ def test_other_category_in_builtin_config(env):
     from app.services import downloader
     names = [v for k, v in downloader.options().items() if k.endswith(".Name") and k.startswith("Category")]
     assert "other" in names and "movies" in names
+
+
+def _zip(files):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in files:
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_zip_of_nzbs_adds_each_one(env, sent):
+    _movies()
+    other = NZB.replace(b"Heat.1995.1080p.BluRay.x264-AMIABLE", b"Some.Game-GRP")
+    data = _zip([("pack/b.nzb", other), ("a.nzb", NZB), ("readme.txt", b"hi"), ("__MACOSX/._a.nzb", b"x"),
+                 ("bad.nzb", b"not an nzb")])
+    r = asyncio.run(manual_nzb.add_zip(data, "other"))
+    assert r["zip"] and r["count"] == 3 and len(r["items"]) == 2
+    assert [s["name"] for s in sent] == ["Heat.1995.1080p.BluRay.x264-AMIABLE.nzb", "Some.Game-GRP.nzb"]
+    assert r["errors"] == ["bad.nzb: That isn't an .nzb file"]
+    assert db.one("SELECT COUNT(*) c FROM downloads WHERE kind='other'")["c"] == 2
+    with pytest.raises(ValueError, match="No .nzb files"):
+        manual_nzb.zip_nzbs(_zip([("x.txt", b"x")]))
+    with pytest.raises(ValueError, match="can't be opened"):
+        manual_nzb.zip_nzbs(b"PK\x03\x04broken")
+
+
+def test_zip_upload_through_api_matches_movies(env, sent):
+    from app import auth
+    from app.main import app
+    _movies()
+    auth._failures.clear()
+    auth.create_user("boss", "bosspassword", role="admin")
+    c = TestClient(app)
+    c.post("/api/auth/login", json={"username": "boss", "password": "bosspassword"})
+    data = base64.b64encode(_zip([("Heat.nzb", NZB)])).decode()
+    r = c.post("/api/nzb", json={"name": "pack.zip", "data": data, "kind": "movie"})
+    assert r.status_code == 200, r.text
+    assert r.json()["items"][0]["title"] == "Heat" and sent[0]["cat"] == "movies"

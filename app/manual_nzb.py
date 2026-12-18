@@ -1,11 +1,14 @@
 """Add an .nzb file by hand: send it to NZBGet as a movie or TV download for a library title, so it is
 imported (renamed, moved, quality recorded) like a grab from an indexer. Kind "other" = any .nzb (a game,
-software …): downloaded and unpacked into NZBGet's completed/<other category> folder and left there."""
+software …): downloaded and unpacked into NZBGet's completed/<other category> folder and left there.
+A .zip of .nzb files is opened and each .nzb in it is added on its own (`add_zip`)."""
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import re
+import zipfile
 
 from . import db, decision, search
 from .naming import strip_year
@@ -13,6 +16,55 @@ from .parser import normalize_title, parse
 from .services import newznab, nzbget
 
 MAX_NZB = 50 * 1024 * 1024
+MAX_ZIP_NZBS = 500                # .nzb files taken from one .zip
+MAX_ZIP_TOTAL = 500 * 1024 * 1024  # their unpacked size together (a zip bomb stops here)
+
+
+def is_zip(data: bytes) -> bool:
+    return data[:4] == b"PK\x03\x04"
+
+
+def zip_nzbs(data: bytes) -> list[tuple[str, bytes]]:
+    """The .nzb files inside a .zip (any folder depth), sorted by name. Other files are ignored."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        raise ValueError("That .zip can't be opened") from None
+    entries = sorted((i for i in zf.infolist() if not i.is_dir() and i.filename.lower().endswith(".nzb")
+                      and not i.filename.startswith("__MACOSX/") and not os.path.basename(i.filename).startswith("._")),
+                     key=lambda i: i.filename.lower())
+    if not entries:
+        raise ValueError("No .nzb files in that .zip")
+    if len(entries) > MAX_ZIP_NZBS:
+        raise ValueError(f"That .zip has {len(entries)} .nzb files; at most {MAX_ZIP_NZBS} at once")
+    out, total = [], 0
+    for i in entries:
+        if i.file_size > MAX_NZB:
+            raise ValueError(f"{os.path.basename(i.filename)} in the .zip is too big for an .nzb")
+        with zf.open(i) as f:
+            nzb = f.read(MAX_NZB + 1)  # the header's size can lie; never read past the limit
+        total += len(nzb)
+        if len(nzb) > MAX_NZB or total > MAX_ZIP_TOTAL:
+            raise ValueError("The .nzb files in that .zip are too big")
+        out.append((os.path.basename(i.filename), nzb))
+    return out
+
+
+async def add_zip(data: bytes, kind: str, item_id: int | None = None) -> dict:
+    """Each .nzb in the .zip goes through `add` on its own; one that fails doesn't stop the rest, except
+    a full disk (search.HOLD), which stops the rest (they're listed as not sent)."""
+    nzbs = zip_nzbs(data)
+    items, errors = [], []
+    for n, (name, nzb) in enumerate(nzbs):
+        try:
+            items.append(await add(name, nzb, kind, item_id))
+        except search.HOLD as e:
+            errors.append(f"{name}: {e}")
+            errors += [f"{rest}: not sent" for rest, _ in nzbs[n + 1:]]
+            break
+        except ValueError as e:
+            errors.append(f"{name}: {e}")
+    return {"zip": True, "count": len(nzbs), "items": items, "errors": errors}
 
 
 def nzb_size(nzb: bytes) -> int:

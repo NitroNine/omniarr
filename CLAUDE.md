@@ -79,6 +79,7 @@ moved to local; this file carries the context over.
   filesystem listed once); downloads grabbed / imported / failed in the last 30 days; biggest movies and shows; audiobook and music counts.
 - **Manual .nzb upload** (Activity → Upload NZB, `app/manual_nzb.py`, `POST /api/nzb`): Movie/TV choice, title + version
   guessed from the release name (or picked), episodes mapped from SxxEyy; goes through `search.grab(nzb=…)` and normal import.
+  A **.zip of .nzb files** (2026-12-18, the owner) is opened server-side (`manual_nzb.add_zip`: every .nzb at any depth, ≤500 files / 500 MB unpacked, each ≤50 MB) and each goes through `add` on its own with the chosen type; one bad .nzb doesn't stop the rest, a full disk does.
   Type **Other** (2026-11-30, the owner): any .nzb, no title: `manual_nzb.add_other` → NZBGet category `nzbget_category_other`
   (default `other`, a built-in category) → `downloads.kind='other'`; when NZBGet finishes the importer only marks it
   `completed` ("Saved in …") and leaves the files in completed/other/; failures aren't blocklisted or searched.
@@ -163,7 +164,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 264 tests
+.venv/bin/pytest -q                       # 266 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised
