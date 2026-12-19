@@ -179,3 +179,37 @@ def test_backup_indexer_only_when_needed(env):
     assert [r.indexer for r in run(newznab.IndexerBusy("main.test", time.time() + 60), lambda rs: True)] == ["backup"]
     run(True, None)
     assert sorted(asked) == ["backup", "main"]  # no test (RSS): every indexer
+
+
+def test_refused_nzb_says_why_and_is_not_a_500(env, monkeypatch):
+    """nzbs.in answered 409 for one release's .nzb (2026-12-19): the grab must show the indexer's reason, not crash."""
+    from fastapi.testclient import TestClient
+
+    from app import auth
+    from app.main import app
+
+    def handler(req: httpx.Request):
+        return httpx.Response(409, headers={"content-type": "text/html"},
+                              text="<html><head><title>x</title></head><body><h1>NZB not available</h1>"
+                                   "<p>apikey=SECRET</p></body></html>")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    newznab._gates.clear()
+    with pytest.raises(newznab.IndexerError) as e:
+        asyncio.run(newznab.fetch_nzb("http://idx.test/api?t=get&id=1&apikey=SECRET"))
+    assert "409 Conflict: NZB not available" in str(e.value) and "SECRET" not in str(e.value)
+
+    async def roomy(*_a, **_k):
+        return None
+    monkeypatch.setattr(search, "check_space", roomy)
+    db.ex("INSERT INTO movies (tmdb_id, title, year, tier) VALUES (949, 'Heat', 1995, 'hd')")
+    mid = db.one("SELECT id FROM movies")["id"]
+    auth._failures.clear()
+    auth.create_user("boss", "bosspassword", role="admin")
+    c = TestClient(app)
+    c.post("/api/auth/login", json={"username": "boss", "password": "bosspassword"})
+    r = c.post("/api/grab", json={"kind": "movie", "item_id": mid, "title": "Heat.1995.1080p.BluRay.x264-AMIABLE",
+                                  "link": "http://idx.test/api?t=get&id=1&apikey=SECRET", "guid": "g1",
+                                  "size": 10 ** 9, "indexer": "idx", "indexer_id": 1})
+    assert r.status_code == 502 and "NZB not available" in r.json()["detail"] and "Try another" in r.json()["detail"]
+    newznab._gates.clear()

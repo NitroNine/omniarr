@@ -13,7 +13,7 @@ import httpx
 
 from .. import db
 
-_SECRET = re.compile(r"([?&](?:api_?key|apitoken|token|r)=)[^&\s'\"<>]+", re.I)
+_SECRET = re.compile(r"((?:[?&]|\b)(?:api_?key|apitoken|token)=|[?&]r=)[^&\s'\"<>]+", re.I)
 
 
 def redact(text: str) -> str:
@@ -79,6 +79,15 @@ def _error_text(r: httpx.Response) -> str:
     return redact((m.group(1) or m.group(2)).strip().rstrip(".")) if m else ""
 
 
+def _plain_text(r: httpx.Response) -> str:
+    """A short plain-text or HTML error page, as one line (no markup), for error messages."""
+    if "html" not in r.headers.get("content-type", "") and "text" not in r.headers.get("content-type", ""):
+        return ""
+    t = re.sub(r"(?is)<(script|style|head)\b.*?</\1>|<[^>]+>", " ", r.text or "")
+    t = re.sub(r"\s+", " ", t).strip()
+    return redact(t[:200]) if t else ""
+
+
 def _until_midnight() -> float:
     """A daily limit that resets "after midnight" (the indexer's timezone is unknown): try again at the next UTC
     midnight or in an hour, whichever is sooner, so at most one request an hour goes to it until then."""
@@ -120,7 +129,8 @@ async def _request(url: str, params: dict | None = None, timeout: float = 45) ->
             raise IndexerBusy(host, g.until)
         g.backoff = 0.0
         if r.status_code >= 400:
-            raise IndexerError(f"{host} answered {r.status_code} {r.reason_phrase}")
+            said = _error_text(r) or _plain_text(r)
+            raise IndexerError(f"{host} answered {r.status_code} {r.reason_phrase}{': ' + said if said else ''}")
         return r
 
 NS = {"newznab": "http://www.newznab.com/DTD/2010/feeds/attributes/"}

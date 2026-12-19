@@ -179,6 +179,11 @@ async def indexer_busy(_req, exc):
     return JSONResponse({"detail": str(exc)}, status_code=429)
 
 
+@app.exception_handler(newznab.IndexerError)
+async def indexer_error(_req, exc):  # e.g. the indexer refused that release's .nzb (409, 404, 410 …)
+    return JSONResponse({"detail": f"{exc}. Try another release."}, status_code=502)
+
+
 @app.exception_handler(metadata.MetadataError)
 @app.exception_handler(audible.AudibleError)
 @app.exception_handler(nzbget.NZBGetError)
