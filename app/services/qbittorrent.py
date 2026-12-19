@@ -146,9 +146,13 @@ async def _apply_prefs() -> None:
     if prefs == _applied:
         return
     await call("POST", "app/setPreferences", data={"json": json.dumps(prefs)})
-    try:
+    # Only create / change the category when needed: qBittorrent 5 answers 409 "Unable to edit category" to an
+    # edit that changes nothing, which used to log a warning every check (Zima, 2026-12-19).
+    cats = await call("GET", "torrents/categories") or {}
+    have = cats.get(CATEGORY) if isinstance(cats, dict) else None
+    if have is None:
         await call("POST", "torrents/createCategory", data={"category": CATEGORY, "savePath": prefs["save_path"]})
-    except TorrentError:
+    elif (have.get("savePath") or "").rstrip("/") != prefs["save_path"].rstrip("/"):
         await call("POST", "torrents/editCategory", data={"category": CATEGORY, "savePath": prefs["save_path"]})
     _applied = prefs
 

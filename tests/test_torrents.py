@@ -115,3 +115,33 @@ def test_unknown_title_is_added_but_not_linked(env, fake_qbt):
     r = asyncio.run(torrents.add(magnet=f"magnet:?xt=urn:btih:{HASH}&dn=Ronin.1998.1080p.BluRay-GRP", kind="movie"))
     assert r["linked"] is None and "Couldn't tell" in r["link_error"]
     assert HASH in fake_qbt
+
+
+def test_category_only_created_or_changed_when_needed(env, monkeypatch):
+    """qBittorrent 5 refuses an edit that changes nothing; Omniarr must not try one (warning every check on Zima)."""
+    import asyncio
+
+    from app.services import qbittorrent
+    cats, sent = {}, []
+
+    async def call(method, path, data=None, **_k):
+        sent.append(path)
+        if path == "torrents/categories":
+            return cats
+        if path == "torrents/editCategory" and cats.get("omniarr", {}).get("savePath") == data["savePath"]:
+            raise qbittorrent.TorrentError("Unable to edit category")
+        if path in ("torrents/createCategory", "torrents/editCategory"):
+            cats["omniarr"] = {"name": "omniarr", "savePath": data["savePath"]}
+        return ""
+    monkeypatch.setattr(qbittorrent, "call", call)
+    path = qbittorrent.preferences()["save_path"]
+    for start, expect in ((None, "torrents/createCategory"), ({"savePath": path + "/"}, None),
+                          ({"savePath": "/elsewhere"}, "torrents/editCategory")):
+        cats.clear()
+        if start:
+            cats["omniarr"] = start
+        sent.clear()
+        qbittorrent._applied = None
+        asyncio.run(qbittorrent._apply_prefs())
+        changes = [p for p in sent if p.endswith("Category")]
+        assert changes == ([expect] if expect else []) and cats["omniarr"]["savePath"].rstrip("/") == path.rstrip("/")
