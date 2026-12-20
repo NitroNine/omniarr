@@ -1994,6 +1994,7 @@ const SECTIONS = {
     ["rss_interval_minutes", "RSS sync (minutes)", "number"], ["search_interval_minutes", "Backlog search (minutes)", "number", "Searches up to 10 missing items per run, each at most once a day."],
     ["series_refresh_hours", "Refresh TV info (hours)", "number"], ["trash_auto_sync_hours", "Re-sync TRaSH Guides (hours)", "number", "0 = never automatically"],
     ["upgrades_enabled", "Upgrade until cutoff", "checkbox", "Off = never replace a file you have."],
+    ["audio_first", "Best audio first", "checkbox", "Movies and TV: between releases of the same video quality (e.g. two 1080p Bluray rips), the one with the best audio is grabbed. Surround (5.1, 7.1) beats 2.0 and mono, even lossless FLAC 2.0; then Dolby Atmos (any kind) is best, then DTS:X, then lossless (TrueHD, DTS-HD MA, FLAC, PCM) beats lossy (DTS, DD+, DD), which beats AAC / MP3. A name that doesn't say the audio comes last. A better video quality still wins."],
     ["upgrades_automatic", "Upgrade automatically", "checkbox", "On = RSS and the backlog search replace files below the goal quality by themselves. Off = a file is only upgraded when you search that title (its Search button) or use Search all on Wanted → Cutoff unmet."],
     ["english_only", "English only", "checkbox", "Skip releases whose name mentions another language (French, German, Hindi…) or more than one (MULTI, Multi-Audio, Dual Audio, DL, dubbed). Untagged releases count as English."],
   ] },

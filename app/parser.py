@@ -244,6 +244,62 @@ def _season_span(p: ParsedRelease, norm: str) -> bool:
     return True
 
 
+# Setting `audio_first` (2026-12-20, the owner: "audio quality paramount"): between releases of the same video quality,
+# better audio wins. Surround first (the owner's choice): any 5.1+ track beats any 2.0 / mono one, even lossless FLAC 2.0;
+# then the codec (Dolby Atmos of any kind at the top (the owner), lossless above lossy), then more channels. A name that says nothing about audio ranks last.
+_AUDIO_RANK = [  # best first; (name, codec score, implies surround when no channels are given)
+    ("TrueHD Atmos", 100, True, r"truehd[ -]?(?:[1-9][ -]?[01][ -]?)?atmos|atmos[ -]?truehd"),
+    ("Atmos", 97, True, r"(?:e[ -]?ac[ -]?3|ddp|dd\+)[ -]?(?:[1-9][ -]?[01][ -]?)?atmos|atmos"),  # Dolby Atmos on DD+ (streaming) or unnamed
+    ("DTS-X", 95, True, r"dts[ -]?x(?![a-z0-9])"),
+    ("TrueHD", 90, True, r"truehd"),
+    ("DTS-HD MA", 90, True, r"dts[ -]?(?:hd[ -]?)?ma(?![a-z])"),
+    ("PCM", 85, False, r"l?pcm"),
+    ("FLAC", 85, False, r"flac"),
+    ("DTS-HD HRA", 65, True, r"dts[ -]?hd[ -]?(?:hra|hr)?(?![a-z])"),
+    ("DTS-ES", 62, True, r"dts[ -]?es(?![a-z])"),
+    ("DTS", 60, True, r"dts"),
+    ("DD+", 55, False, r"e[ -]?ac[ -]?3|ddp|dd\+"),
+    ("DD", 50, False, r"ac3|dd(?=[ -]?[1-9][ -]?[01])|dolby[ -]?digital"),
+    ("AAC", 30, False, r"aac"),
+    ("Opus", 25, False, r"opus"),
+    ("MP3", 20, False, r"mp3"),
+]
+_AUDIO_RANK_RX = [(n, sc, sur, re.compile(r"(?<![a-z0-9])(?:" + rx + r")", re.I)) for n, sc, sur, rx in _AUDIO_RANK]
+_AUDIO_CH_AFTER = re.compile(r"[ -]?([1-9]) ?([01])(?![0-9])")
+_MONO_STEREO = re.compile(r"(?<![a-z])(mono|stereo)(?![a-z])", re.I)
+
+
+def audio_info(title: str) -> tuple[str | None, float | None]:
+    """The best audio track a release name states: (codec, channels), e.g. ("DTS-HD MA", 5.1), ("FLAC", 2.0)."""
+    norm = re.sub(r"[._()\[\]]+", " ", title)
+    best, ch = None, None
+    for name, _sc, _sur, rx in _AUDIO_RANK_RX:
+        m = rx.search(norm)
+        if m:
+            best = name
+            c = re.search(r"(?<![0-9])([1-9])[ -]?([01])(?![0-9])", m.group(0)) or _AUDIO_CH_AFTER.match(norm, m.end())
+            if not c:  # "TrueHD Atmos 7.1", "DTS-HD MA 5.1": the channels can follow the whole tag
+                c = re.compile(r"(?:[ -]?[a-z+]{1,5}){0,2}" + _AUDIO_CH_AFTER.pattern, re.I).match(norm, m.end())
+            if c:
+                ch = float(f"{c.group(1)}.{c.group(2)}")
+            break
+    if ch is None:
+        ms = _MONO_STEREO.search(norm)
+        if ms:
+            ch = 1.0 if ms.group(1).lower() == "mono" else 2.0
+    return best, ch
+
+
+def audio_rank(title: str) -> int:
+    """Bigger = better audio (see _AUDIO_RANK): surround tier, then codec, then channels."""
+    codec, ch = audio_info(title)
+    if codec is None and ch is None:
+        return 0
+    info = next((x for x in _AUDIO_RANK if x[0] == codec), None)
+    surround = ch >= 5 if ch is not None else bool(info and info[2])
+    return (2 if surround else 1) * 100000 + (info[1] if info else 0) * 100 + int(round((ch or 0) * 10))
+
+
 def _first(patterns, text):
     for name, rx in patterns:
         if rx.search(text):

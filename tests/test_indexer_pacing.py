@@ -213,3 +213,38 @@ def test_refused_nzb_says_why_and_is_not_a_500(env, monkeypatch):
                                   "size": 10 ** 9, "indexer": "idx", "indexer_id": 1})
     assert r.status_code == 502 and "NZB not available" in r.json()["detail"] and "Try another" in r.json()["detail"]
     newznab._gates.clear()
+
+
+def test_search_moves_past_a_refused_nzb(env, monkeypatch):
+    """An automatic movie search whose best release's .nzb is refused (409) grabs the next one instead of stopping."""
+    from app import search
+    from app.services import nzbget
+    db.ex("INSERT INTO movies (tmdb_id, title, year, tier) VALUES (949, 'Heat', 1995, 'hd')")
+    mid = db.one("SELECT id FROM movies")["id"]
+
+    def handler(req: httpx.Request):
+        if req.url.params.get("t") == "get":
+            if req.url.params.get("id") == "1":
+                return httpx.Response(409, text="gone")
+            return httpx.Response(200, content=b'<?xml version="1.0"?><nzb></nzb>')
+        items = "".join(f'<item><title>{t}</title><guid>g{i}</guid><link>http://idx.test/api?t=get&amp;id={i}</link>'
+                        f'<enclosure url="http://idx.test/api?t=get&amp;id={i}" length="8589934592"/></item>'
+                        for i, t in ((1, "Heat.1995.1080p.BluRay.DTS-HD.MA.5.1.x264-AAA"),
+                                     (2, "Heat.1995.1080p.WEB-DL.DDP5.1.H.264-BBB")))
+        return httpx.Response(200, text=f"<rss><channel>{items}</channel></rss>")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(newznab, "MIN_INTERVAL", 0.0)
+    newznab._gates.clear()
+    db.ex("UPDATE indexers SET url='http://idx.test', apikey='SECRET'")
+
+    async def roomy(*_a, **_k):
+        return None
+
+    async def add(nzb, name, cat, *_a, **_k):
+        return 7
+    monkeypatch.setattr(search, "check_space", roomy)
+    monkeypatch.setattr(nzbget, "add", add)
+    asyncio.run(search.search_movie(mid))
+    assert [r["release_title"] for r in db.q("SELECT release_title FROM downloads")] == ["Heat.1995.1080p.WEB-DL.DDP5.1.H.264-BBB"]
+    newznab._gates.clear()

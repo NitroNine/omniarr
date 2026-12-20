@@ -66,6 +66,12 @@ moved to local; this file carries the context over.
   of `decision.QUALITY_CHAIN` with an acceptable release: 4K Bluray → 4K WEB → 1080p Remux → 1080p Bluray → 1080p WEB, each
   judged by its TRaSH profile (`_step_profile`), only if better than the file there; searches only (not RSS / backup-indexer
   check). Such a file (below Remux by quality, `chain_upgrade`) is upgraded automatically (RSS + backlog) despite `upgrades_automatic` off.
+- **Best audio first** (2026-12-20, the owner: "audio quality paramount"): setting `audio_first` (default off, Settings checkbox), movies
+  and TV. `decision._audio_first` sets `Decision.audio` = `parser.audio_rank(title)`, which sorts right after the video quality rank and
+  before TRaSH's score (a better video quality still wins; nothing newly accepted or refused). Order: surround (≥5.1, or a DTS/TrueHD/
+  Atmos tag without channels) beats 2.0 / mono even lossless FLAC 2.0 (the owner's choice); then the codec: Dolby Atmos of any kind at
+  the top (TrueHD Atmos, then DD+/plain Atmos; the owner), DTS:X, TrueHD / DTS-HD MA, PCM / FLAC, DTS-HD HRA, DTS-ES, DTS, DD+, DD, AAC,
+  Opus, MP3; then channels. A name stating no audio ranks last (~1/3 of real results). Not used for upgrades of an existing file.
 - **Wanted** (`#/wanted`, admin, `app/wanted.py`, `/api/wanted/{missing|cutoff}`): Missing = monitored movies out at home
   (`library.movie_available`) / aired monitored episodes with no file; Cutoff unmet = files where `library.cutoff_met` is false
   (column says whether the quality or the TRaSH score goal is short). Paged server-side (50), filters kind / library / title.
@@ -164,7 +170,7 @@ moved to local; this file carries the context over.
 ## Working on it
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q                       # 268 tests
+.venv/bin/pytest -q                       # 288 tests
 OMNIARR_CONFIG=./config .venv/bin/uvicorn app.main:app --reload --port 8790
 ```
 Tests fake TMDB/indexers/NZBGet; none of the external services had been exercised

@@ -114,6 +114,9 @@ async def search_movie(movie_id: int, auto_grab: bool = True) -> list[dict]:
             except newznab.IndexerBusy as e:
                 busy = e
                 continue
+            except newznab.IndexerError as e:  # the indexer refused this one's .nzb (e.g. nzbs.in 409): the next best one
+                db.log(f"Search for {movie['title']}: {e}; trying the next release", "warn")
+                continue
             except FakeRelease:
                 continue  # blocklisted; the next best one
             db.update("movies", movie_id, {"last_search": db.one("SELECT datetime('now') t")["t"]})
@@ -234,6 +237,11 @@ async def _rss_sync() -> int:
                     await grab(d, "movie", movie_id=mid)
                 except FakeRelease:
                     continue  # blocklisted; try the next one in this feed
+                except newznab.IndexerBusy:
+                    raise
+                except newznab.IndexerError as e:  # this one's .nzb was refused: the next one in this feed
+                    db.log(f"RSS: {e}; trying the next release for {m['title']}", "warn")
+                    continue
                 grabbed += 1
                 break
 

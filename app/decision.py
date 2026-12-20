@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass, field
 
 from . import db, trash
-from .parser import ParsedRelease, dual_audio, normalize_title, not_english, parse
+from .parser import ParsedRelease, audio_rank, dual_audio, normalize_title, not_english, parse
 from .services.newznab import Release
 
 
@@ -36,6 +36,7 @@ class Decision:
     dual_reason: str | None = None  # rejected as dual audio: allowed when nothing English-only is acceptable
     fallback: bool = False  # accepted only because nothing passed TRaSH's score minimum (see _allow_low_score)
     step: int = 0  # quality chain: 0 = the movie's own profile, 1.. = QUALITY_CHAIN[step-1] (see _quality_chain)
+    audio: int = 0  # setting `audio_first`: parser.audio_rank, ranks right after the video quality (0 = setting off)
 
     def other_reasons(self) -> list[str]:
         return [r for r in self.reasons if r != self.dual_reason]
@@ -45,7 +46,7 @@ class Decision:
         self.reasons.append(why)
 
     def sort_key(self):
-        return (self.fallback, self.step, self.rank if self.rank is not None else 999, -self.score,
+        return (self.fallback, self.step, self.rank if self.rank is not None else 999, -self.audio, -self.score,
                 -(self.parsed.revision), -(self.release.size or 0))
 
     def to_dict(self) -> dict:
@@ -352,6 +353,14 @@ def _quality_chain(movie: dict, releases: list[Release], out: list[Decision], ma
             return
 
 
+def _audio_first(out: list[Decision]) -> None:
+    """Setting `audio_first` (2026-12-20, the owner): among releases of the same video quality the best audio wins,
+    before TRaSH's score (see parser.audio_rank). Off = 0 for all, the usual order."""
+    if db.setting("audio_first"):
+        for d in out:
+            d.audio = audio_rank(d.release.title)
+
+
 def decide_movie(movie: dict, releases: list[Release], dual_fallback: bool = True) -> list[Decision]:
     """dual_fallback: a dual-audio release may be grabbed when nothing English-only is acceptable (searches;
     RSS only sees a few releases, so it waits for English-only ones). The quality chain is also searches only."""
@@ -371,6 +380,7 @@ def decide_movie(movie: dict, releases: list[Release], dual_fallback: bool = Tru
             _allow_dual(out)
         if dual_fallback and not any(d.accepted for d in out):
             _allow_low_score(out)
+        _audio_first(out)
     finally:
         if token is not None:
             UPGRADE_REQUESTED.reset(token)
@@ -434,6 +444,7 @@ def decide_episodes(series: dict, episodes: list[dict], releases: list[Release],
         out.append(d)
     if fallback:  # searches; RSS waits for releases that pass (it only sees a few)
         _allow_low_score(out)
+    _audio_first(out)
     return sorted(out, key=lambda x: (not x.accepted, x.sort_key()))
 
 
